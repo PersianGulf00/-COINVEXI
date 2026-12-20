@@ -2,8 +2,9 @@ from aiogram import Router,F
 from aiogram.types import CallbackQuery
 from bot.keyboards.common import wallet
 from bot.states import Flow
+from bot.filters.menu import MenuButton
 router=Router()
-@router.message(F.text=="👛 کیف پول")
+@router.message(MenuButton("wallet"))
 async def show(m,db):
     u=await db.fetchone("SELECT balance FROM users WHERE id=?",(m.from_user.id,)); await m.answer(f"موجودی: {u['balance']:,.0f} ریال",reply_markup=wallet())
 @router.callback_query(F.data=="history")

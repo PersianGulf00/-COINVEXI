@@ -3,8 +3,9 @@ from aiogram.types import CallbackQuery
 from bot.keyboards.common import ticket
 from bot.states import Flow
 from bot.database.db import now
+from bot.filters.menu import MenuButton
 router=Router()
-@router.message(F.text=="🎫 پشتیبانی")
+@router.message(MenuButton("support"))
 async def support(m,db,config):
     await m.answer("پشتیبانی",reply_markup=ticket())
     setting=await db.fetchone("SELECT value FROM settings WHERE key='support_username'")

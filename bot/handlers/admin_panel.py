@@ -2,7 +2,9 @@ import logging
 from aiogram import Router,F
 from aiogram.types import Message
 from bot.database.db import now
-from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel
+from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel,menu_editor,menu_button_actions
+from bot.filters.menu import DEFAULTS
+from bot.keyboards.common import menu as make_reply_menu
 from bot.states import Flow
 from bot.services.emoji import premium_prefix
 
@@ -54,6 +56,31 @@ async def panel_actions(c,db,config,state):
             col='buy_enabled' if action=='togglebuy' else 'sell_enabled'; await db.execute(f'UPDATE prices SET {col}=? WHERE symbol=?',(0 if p[col] else 1,symbol))
         p=await db.price(symbol); await c.message.answer(f"تنظیم بروزرسانی شد: {symbol}",reply_markup=product_actions(symbol,p))
     elif action=='settings': await c.message.answer('تنظیمات قابل ویرایش را انتخاب کنید:',reply_markup=settings())
+    elif action=='menu':
+        items=[]
+        for key,default in DEFAULTS.items():
+            label=await setting(db,f'menu_{key}_label',default)
+            visible=(await setting(db,f'menu_{key}_visible','1'))!='0'
+            items.append((key,label,visible))
+        await c.message.answer('دکمه‌های پایین ربات را ویرایش کن.\nنکته: تلگرام اجازه تغییر رنگ پس‌زمینه دکمه‌های Reply Keyboard را نمی‌دهد؛ رنگ را برنامه تلگرام کاربر تعیین می‌کند. ایموجی سفارشی Premium هم داخل متن دکمه پشتیبانی نمی‌شود، اما ایموجی معمولی Unicode قابل استفاده است.',reply_markup=menu_editor(items))
+    elif action=='menubtn':
+        key=parts[2]
+        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
+        label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); visible=(await setting(db,f'menu_{key}_visible','1'))!='0'
+        await c.message.answer(f"دکمه: {label}\nوضعیت: {'نمایش' if visible else 'مخفی'}",reply_markup=menu_button_actions(key,label,visible))
+    elif action=='menulabel':
+        key=parts[2]
+        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
+        await state.set_state(Flow.admin_input); await state.update_data(panel_action='menulabel',menu_key=key)
+        await c.message.answer('عنوان جدید دکمه را بفرست (ایموجی معمولی مجاز است):',reply_markup=input_cancel())
+    elif action=='menutoggle':
+        key=parts[2]
+        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
+        current=(await setting(db,f'menu_{key}_visible','1'))!='0'
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_visible','0' if current else '1'))
+        label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); new_visible=not current
+        await c.message.answer('کیبورد جدید روی حساب شما اعمال شد. سایر کاربران برای دریافت آن /start را بزنند.',reply_markup=await make_reply_menu(db))
+        await c.message.answer('ویرایش همین دکمه:',reply_markup=menu_button_actions(key,label,new_visible))
     elif action=='edit':
         key=parts[2]; await state.set_state(Flow.admin_input); await state.update_data(panel_action='setting',setting_key=key)
         await c.message.answer(f"مقدار جدید برای {key} را بفرستید:",reply_markup=input_cancel())
@@ -82,8 +109,8 @@ async def panel_actions(c,db,config,state):
         await c.message.answer(f"مبلغ {('افزایش' if direction=='plus' else 'کاهش')} به ریال را بنویس:",reply_markup=input_cancel())
     elif action=='userblock':
         uid=int(parts[2]); u=await db.fetchone('SELECT blocked FROM users WHERE id=?',(uid,))
-        if u: await db.execute('UPDATE users SET blocked=? WHERE id=?',(0 if u['blocked'] else 1,uid)); await c.answer('وضعیت کاربر تغییر کرد')
-        else: await c.answer('کاربر یافت نشد',show_alert=True)
+        if u: await db.execute('UPDATE users SET blocked=? WHERE id=?',(0 if u['blocked'] else 1,uid))
+        else: return await c.answer('کاربر یافت نشد',show_alert=True)
     elif action=='cancel':
         await state.clear(); await c.message.answer('لغو شد.',reply_markup=admin_home())
     await c.answer()
@@ -113,6 +140,16 @@ async def admin_input(m,state,db,config):
         elif action=='setmarkup': await db.update_price(symbol,markup=value)
         else: await db.update_price(symbol,fee=value)
         await state.clear(); p=await db.price(symbol); await m.answer(f"تنظیم {symbol} ذخیره شد.",reply_markup=product_actions(symbol,p))
+    elif action=='menulabel':
+        key=data.get('menu_key')
+        if key not in DEFAULTS: return await m.answer('کلید دکمه نامعتبر است.')
+        if len(text)>64: return await m.answer('عنوان حداکثر ۶۴ نویسه باشد.')
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_label',text))
+        await state.clear()
+        await m.answer('عنوان ذخیره شد؛ کیبورد روی حساب شما بروزرسانی شد. کاربران دیگر پس از /start عنوان جدید را می‌بینند.',reply_markup=await make_reply_menu(db))
+        items=[]
+        for k,default in DEFAULTS.items(): items.append((k,await setting(db,f'menu_{k}_label',default),(await setting(db,f'menu_{k}_visible','1'))!='0'))
+        await m.answer('ویرایش دکمه‌های منو:',reply_markup=menu_editor(items))
     elif action=='setting':
         key=data['setting_key']
         if key not in ('welcome','rules','payment_info','support_username'): return await m.answer('کلید تنظیمات مجاز نیست.')

@@ -1,6 +1,7 @@
 from aiogram import Router,F
 from aiogram.filters import Command,CommandStart
 from bot.keyboards.common import menu,products
+from bot.filters.menu import MenuButton
 router=Router()
 @router.message(CommandStart())
 async def start(m,db,state):
@@ -11,15 +12,15 @@ async def start(m,db,state):
     icon=await db.fetchone("SELECT value FROM settings WHERE key='premium_emoji_id'")
     from bot.services.emoji import premium_prefix
     welcome,entities=premium_prefix(welcome,icon['value'] if icon else None)
-    await m.answer(welcome,entities=entities,reply_markup=menu())
+    await m.answer(welcome,entities=entities,reply_markup=await menu(db))
 
 @router.message(Command('cancel'))
-async def cancel_flow(m,state):
+async def cancel_flow(m,state,db):
     await state.clear()
-    await m.answer('فرآیند لغو شد. برای شروع دوباره /start را بزنید.',reply_markup=menu())
-@router.message(F.text=="🛍 خرید")
+    await m.answer('فرآیند لغو شد. برای شروع دوباره /start را بزنید.',reply_markup=await menu(db))
+@router.message(MenuButton("buy"))
 async def buy(m): await m.answer("محصول مورد نظر را انتخاب کنید:",reply_markup=products())
-@router.message(F.text=="📈 قیمت لحظه‌ای")
+@router.message(MenuButton("prices"))
 async def live_prices(m,db):
     rows=await db.fetchall("SELECT * FROM prices WHERE symbol!='USD_IRR' ORDER BY symbol")
     names={"TON":"TON","TRX":"TRX","STARS":"استارز / عدد","PREMIUM_3M":"پرمیوم ۳ ماهه","PREMIUM_6M":"پرمیوم ۶ ماهه","PREMIUM_12M":"پرمیوم ۱۲ ماهه"}
@@ -37,7 +38,7 @@ async def live_prices(m,db):
     text,entities=premium_prefix("\n".join(lines),icon['value'] if icon else None)
     await m.answer(text,entities=entities)
 
-@router.message(F.text=="📜 راهنما")
+@router.message(MenuButton("help"))
 async def help_(m,db):
     rules=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
     text=rules['value'] if rules else "قیمت‌ها ممکن است تغییر کنند؛ مبلغ سفارش در زمان ثبت ثابت می‌ماند. هیچ پرداخت یا تحویلی خودکار روی بلاکچین انجام نمی‌شود."

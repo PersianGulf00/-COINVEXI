@@ -13,7 +13,8 @@ def settings():
     return InlineKeyboardMarkup(inline_keyboard=[
         [B(text="👋 پیام شروع",callback_data="ap:edit:welcome"),B(text="📜 قوانین",callback_data="ap:edit:rules")],
         [B(text="💳 اطلاعات پرداخت",callback_data="ap:edit:payment_info"),B(text="☎️ پشتیبانی",callback_data="ap:edit:support_username")],
-        [B(text="🌟 ایموجی پرمیوم",callback_data="ap:emoji"),B(text="⬅️ منوی اصلی",callback_data="ap:home")],
+        [B(text="🌟 ایموجی پرمیوم",callback_data="ap:emoji"),B(text="🗂 دکمه‌های منوی پایین",callback_data="ap:menu")],
+        [B(text="⬅️ منوی اصلی",callback_data="ap:home")],
     ])
 def product_list(items):
     rows=[]
@@ -29,5 +30,18 @@ def product_actions(symbol,p):
         [B(text=f"📈 سود: {p['markup']}٪",callback_data=f"ap:setmarkup:{symbol}"),B(text=f"📉 کارمزد خرید: {p['fee']}٪",callback_data=f"ap:setfee:{symbol}")],
         [B(text=f"🛒 خرید {'روشن' if p['buy_enabled'] else 'خاموش'}",callback_data=f"ap:togglebuy:{symbol}"),B(text=f"💱 فروش {'روشن' if p['sell_enabled'] else 'خاموش'}",callback_data=f"ap:togglesell:{symbol}")],
         [B(text="⬅️ فهرست محصولات",callback_data="ap:products")],
+    ])
+def menu_editor(items):
+    rows=[]
+    for key,label,visible in items:
+        mark='✅ نمایش' if visible else '🚫 مخفی'
+        rows.append([B(text=f"{mark} | {label}",callback_data=f"ap:menubtn:{key}")])
+    rows.append([B(text='⬅️ تنظیمات',callback_data='ap:settings')])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+def menu_button_actions(key,label,visible):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [B(text='✏️ تغییر عنوان',callback_data=f'ap:menulabel:{key}')],
+        [B(text='🙈 مخفی‌کردن' if visible else '👁 نمایش‌دادن',callback_data=f'ap:menutoggle:{key}')],
+        [B(text='⬅️ فهرست دکمه‌ها',callback_data='ap:menu')],
     ])
 def input_cancel(): return InlineKeyboardMarkup(inline_keyboard=[[B(text="لغو",callback_data="ap:cancel")]])
