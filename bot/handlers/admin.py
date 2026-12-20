@@ -13,7 +13,8 @@ def allowed(uid, config): return uid in config.admin_ids
 
 @router.message(Command("admin"))
 async def panel(m, db, config):
-    if not allowed(m.from_user.id, config): return
+    if not allowed(m.from_user.id, config):
+        return await m.answer(f"دسترسی پنل ندارید. شناسه تلگرام شما: {m.from_user.id}")
     from bot.keyboards.admin import admin_home
     s=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets")
     await m.answer(f"پنل مدیریت COINVEXISHOP\n\nکاربران: {s['users']} | سفارش‌های منتظر: {s['pending']} | تیکت‌های باز: {s['tickets']}\nیک بخش را انتخاب کن:",reply_markup=admin_home())

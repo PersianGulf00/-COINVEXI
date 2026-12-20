@@ -8,7 +8,7 @@ log=logging.getLogger(__name__)
 router=Router()
 @router.message(Command('cancel'), Flow.admin_reject)
 async def cancel(m,state): await state.clear(); await m.answer('رد سفارش لغو شد؛ از دکمه‌ها دوباره اقدام کنید.')
-@router.message(Flow.admin_reject)
+@router.message(Flow.admin_reject, lambda m: not (m.text or "").startswith("/"))
 async def reject_reason(m,state,db,config):
     if m.from_user.id not in config.admin_ids: return
     reason=(m.text or m.caption or '').strip()

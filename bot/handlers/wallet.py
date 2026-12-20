@@ -16,13 +16,13 @@ async def topup_start(c,state,db):
     info=await db.fetchone("SELECT value FROM settings WHERE key='payment_info'")
     extra=f"\nاطلاعات پرداخت: {info['value']}" if info else ""
     await c.message.answer("مبلغ شارژ را به ریال وارد کنید (عدد صحیح)."+extra); await c.answer()
-@router.message(Flow.topup)
+@router.message(Flow.topup, lambda m: not (m.text or "").startswith("/"))
 async def topup_amount(m,state,db,config):
     try: amount=int(float(m.text.replace(",","")))
     except (ValueError,TypeError): return await m.answer("مبلغ معتبر را به ریال وارد کنید.")
     if amount<=0 or amount>100000000000: return await m.answer("مبلغ باید مثبت و حداکثر ۱۰۰ میلیارد ریال باشد.")
     await state.update_data(amount=amount); await state.set_state(Flow.topup_receipt); await m.answer("رسید را ارسال کنید یا توضیح بنویسید.")
-@router.message(Flow.topup_receipt)
+@router.message(Flow.topup_receipt, lambda m: not (m.text or "").startswith("/"))
 async def topup_receipt(m,state,db,config):
     data=await state.get_data(); info=m.caption or m.text or "رسید پیوست"
     oid=await db.create_order(m.from_user.id,"topup","wallet",1,data["amount"],data["amount"],"manual",info)

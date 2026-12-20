@@ -14,7 +14,7 @@ async def support(m,db,config):
         await m.answer(f"ارتباط مستقیم با پشتیبانی: https://t.me/{username}")
 @router.callback_query(F.data=="ticket:new")
 async def new(c,state): await state.set_state(Flow.ticket); await c.message.answer("پیام یا فایل خود را ارسال کنید."); await c.answer()
-@router.message(Flow.ticket)
+@router.message(Flow.ticket, lambda m: not (m.text or "").startswith("/"))
 async def create(m,state,db,config):
     cur=await db.execute("INSERT INTO tickets(user_id,created_at,updated_at) VALUES(?,?,?)",(m.from_user.id,now(),now())); tid=cur.lastrowid
     body=m.text or m.caption or "پیوست"; file_id=None; ft=None

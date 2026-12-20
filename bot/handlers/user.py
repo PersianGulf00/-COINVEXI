@@ -1,9 +1,10 @@
 from aiogram import Router,F
-from aiogram.filters import CommandStart
+from aiogram.filters import Command,CommandStart
 from bot.keyboards.common import menu,products
 router=Router()
 @router.message(CommandStart())
-async def start(m,db):
+async def start(m,db,state):
+    await state.clear()
     await db.register_user(m.from_user)
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
     welcome=setting['value'] if setting else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است."
@@ -11,6 +12,11 @@ async def start(m,db):
     from bot.services.emoji import premium_prefix
     welcome,entities=premium_prefix(welcome,icon['value'] if icon else None)
     await m.answer(welcome,entities=entities,reply_markup=menu())
+
+@router.message(Command('cancel'))
+async def cancel_flow(m,state):
+    await state.clear()
+    await m.answer('فرآیند لغو شد. برای شروع دوباره /start را بزنید.',reply_markup=menu())
 @router.message(F.text=="🛍 خرید")
 async def buy(m): await m.answer("محصول مورد نظر را انتخاب کنید:",reply_markup=products())
 @router.message(F.text=="📈 قیمت لحظه‌ای")

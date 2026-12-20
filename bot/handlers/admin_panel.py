@@ -88,7 +88,7 @@ async def panel_actions(c,db,config,state):
         await state.clear(); await c.message.answer('لغو شد.',reply_markup=admin_home())
     await c.answer()
 
-@router.message(Flow.admin_emoji)
+@router.message(Flow.admin_emoji, lambda m: not (m.text or "").startswith("/"))
 async def save_emoji(m,state,db,config):
     if not is_admin(m.from_user.id,config): return
     entities=(m.entities or [])+(m.caption_entities or [])
@@ -97,7 +97,7 @@ async def save_emoji(m,state,db,config):
     await db.execute("INSERT INTO settings(key,value) VALUES('premium_emoji_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(custom,))
     await state.clear(); await m.answer('ایموجی Premium ذخیره و در پیام‌های پنل/خوش‌آمدگویی استفاده می‌شود.',reply_markup=admin_home())
 
-@router.message(Flow.admin_input)
+@router.message(Flow.admin_input, lambda m: not (m.text or "").startswith("/"))
 async def admin_input(m,state,db,config):
     if not is_admin(m.from_user.id,config): return
     data=await state.get_data(); action=data.get('panel_action'); text=(m.text or '').strip()

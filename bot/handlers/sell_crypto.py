@@ -8,16 +8,18 @@ async def begin(m): await m.answer("انتخاب ارز:",reply_markup=InlineKey
 async def choose(c,state,db):
     symbol=c.data.split(":")[1]; p=await db.price(symbol)
     if not p or not p["sell_enabled"]: await c.answer("خرید این ارز موقتاً غیرفعال است",show_alert=True); return
-    rate=float(p["override"] if p["override"] is not None else p["price"])*(1-float(p["fee"])/100)
+    base=float(p["override"] if p["override"] is not None else p["price"])
+    fee=float(p["fee"]); rate=base*(1-fee/100)
     if rate<=0: await c.answer("قیمت هنوز در دسترس نیست",show_alert=True); return
-    await state.update_data(symbol=symbol,rate=rate); await state.set_state(Flow.sell_quantity); await c.message.answer(f"نرخ خرید از شما: {rate:,.0f} ریال/{symbol}. مقدار را وارد کنید:"); await c.answer()
-@router.message(Flow.sell_quantity)
+    await state.update_data(symbol=symbol,rate=rate); await state.set_state(Flow.sell_quantity)
+    await c.message.answer(f"نرخ مرجع بازار: {base:,.0f} ریال/{symbol}\nکارمزد خرید از شما: {fee:g}%\nنرخ نهایی پرداخت: {rate:,.0f} ریال/{symbol}\nمقدار را وارد کنید:"); await c.answer()
+@router.message(Flow.sell_quantity, lambda m: not (m.text or "").startswith("/"))
 async def amount(m,state):
     try:q=float(m.text)
     except (ValueError,TypeError):return await m.answer("مقدار معتبر نیست.")
     if q<=0:return await m.answer("مقدار باید مثبت باشد.")
     await state.update_data(quantity=q); await state.set_state(Flow.sell_info); await m.answer("TXID/آدرس و روش تسویه (wallet برای اعتبار کیف پول یا مشخصات تسویه دستی) را ارسال کنید.")
-@router.message(Flow.sell_info)
+@router.message(Flow.sell_info, lambda m: not (m.text or "").startswith("/"))
 async def info(m,state,db,config):
     d=await state.get_data(); text=m.text or m.caption or "فایل پیوست"; method="wallet" if "wallet" in text.lower() else "manual"
     oid=await db.create_order(m.from_user.id,"sell",d["symbol"],d["quantity"],d["rate"],round(d["quantity"]*d["rate"]),method,text)
