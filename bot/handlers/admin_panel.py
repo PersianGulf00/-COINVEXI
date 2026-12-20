@@ -4,7 +4,7 @@ from aiogram.types import Message
 from bot.database.db import now
 from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel,menu_editor,menu_button_actions,menu_colors
 from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
-from bot.keyboards.common import menu as make_reply_menu
+from bot.services.menu import send_menu
 from bot.states import Flow
 from bot.services.emoji import premium_prefix,strip_custom_emoji_fallback
 
@@ -84,7 +84,7 @@ async def panel_actions(c,db,config,state):
         key,color=parts[2],parts[3]
         if key not in DEFAULTS or color not in ('primary','success','danger','default'): return await c.answer('انتخاب نامعتبر است',show_alert=True)
         await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_color',color))
-        await c.message.answer('رنگ ذخیره شد؛ کیبورد حساب شما بروزرسانی شد. برای کاربران دیگر /start بفرستید.',reply_markup=await make_reply_menu(db))
+        await send_menu(c.message,'رنگ ذخیره شد؛ کیبورد حساب شما بروزرسانی شد. برای کاربران دیگر /start بزنند.',db)
         label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); visible=(await setting(db,f'menu_{key}_visible','1'))!='0'; emoji=await setting(db,f'menu_{key}_emoji','')
         await c.message.answer('تنظیم همین دکمه:',reply_markup=menu_button_actions(key,label,visible,color))
     elif action=='menuemoji':
@@ -98,7 +98,7 @@ async def panel_actions(c,db,config,state):
         current=(await setting(db,f'menu_{key}_visible','1'))!='0'
         await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_visible','0' if current else '1'))
         label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); new_visible=not current
-        await c.message.answer('کیبورد جدید روی حساب شما اعمال شد. سایر کاربران برای دریافت آن /start را بزنند.',reply_markup=await make_reply_menu(db))
+        await send_menu(c.message,'کیبورد جدید روی حساب شما اعمال شد. سایر کاربران برای دریافت آن /start را بزنند.',db)
         await c.message.answer('ویرایش همین دکمه:',reply_markup=menu_button_actions(key,label,new_visible,await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key])))
     elif action=='edit':
         key=parts[2]; await state.set_state(Flow.admin_input); await state.update_data(panel_action='setting',setting_key=key)
@@ -146,7 +146,7 @@ async def save_emoji(m,state,db,config):
         if key not in DEFAULTS: await state.clear(); return await m.answer('دکمه موردنظر نامعتبر است.')
         await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_emoji',custom))
         await state.clear()
-        await m.answer('آیکن سفارشی ذخیره شد؛ کیبورد شما به‌روز شد. دیگر کاربران /start بزنند.',reply_markup=await make_reply_menu(db))
+        await send_menu(m,'آیکن سفارشی ذخیره شد؛ کیبورد شما به‌روز شد. دیگر کاربران /start بزنند.',db)
         return
     await db.execute("INSERT INTO settings(key,value) VALUES('premium_emoji_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(custom,))
     await state.clear(); await m.answer('ایموجی Premium ذخیره و در پیام‌های پنل/خوش‌آمدگویی استفاده می‌شود.',reply_markup=admin_home())
@@ -178,7 +178,13 @@ async def admin_input(m,state,db,config):
         if custom_id:
             await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_emoji',custom_id))
         await state.clear()
-        await m.answer('عنوان ذخیره شد؛ کیبورد روی حساب شما بروزرسانی شد. کاربران دیگر پس از /start عنوان جدید را می‌بینند.',reply_markup=await make_reply_menu(db))
+        if custom_id:
+            result='عنوان و Custom Emoji از همان پیام ذخیره شد.'
+        else:
+            result='عنوان ذخیره شد، اما پیام Custom Emoji متحرک نداشت. ایموجی معمولی/استیکر به آیکن متحرک دکمه تبدیل نمی‌شود؛ خود Custom Emoji Premium را در همان پیام عنوان انتخاب کن.'
+        applied=await send_menu(m,result+' کیبورد شما بروزرسانی شد؛ کاربران دیگر /start بزنند.',db)
+        if custom_id and not applied:
+            await m.answer('تلگرام آیکن سفارشی را برای این ربات نپذیرفت؛ مالک ربات باید Premium فعال داشته باشد یا محدودیت مجوزهای بات/نام کاربری را برطرف کند. عنوان و رنگ دکمه حفظ شد، اما این نسخه کیبورد را بدون آیکن متحرک فرستاد.')
         items=[]
         for k,default in DEFAULTS.items():
             color=await setting(db,f'menu_{k}_color',DEFAULT_COLORS[k])

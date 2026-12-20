@@ -1,7 +1,7 @@
 from aiogram.types import ReplyKeyboardMarkup,KeyboardButton,InlineKeyboardMarkup,InlineKeyboardButton
 from bot.filters.menu import DEFAULTS,DEFAULT_COLORS,LAYOUT
 
-async def menu(db):
+async def menu(db,include_custom_emoji=True):
     rows=[]
     for group in LAYOUT:
         row=[]
@@ -10,7 +10,7 @@ async def menu(db):
             if visible and visible['value']=='0': continue
             item=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_label',))
             color=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_color',))
-            emoji=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_emoji',))
+            emoji=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_emoji',)) if include_custom_emoji else None
             style=(color['value'] if color else DEFAULT_COLORS.get(key))
             if style=='default': style=None
             row.append(KeyboardButton(text=item['value'] if item and item['value'] else DEFAULTS[key],style=style,icon_custom_emoji_id=emoji['value'] if emoji else None))

@@ -1,6 +1,8 @@
 from aiogram import Router,F
 from aiogram.filters import Command,CommandStart
 from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+from aiogram.exceptions import TelegramBadRequest
+import logging
 from bot.keyboards.common import menu,products,premium as premium_keyboard,wallet as wallet_keyboard,ticket
 from bot.filters.menu import MenuButton
 from bot.states import Flow
@@ -14,7 +16,12 @@ async def start(m,db,state):
     icon=await db.fetchone("SELECT value FROM settings WHERE key='premium_emoji_id'")
     from bot.services.emoji import premium_prefix
     welcome,entities=premium_prefix(welcome,icon['value'] if icon else None)
-    await m.answer(welcome,entities=entities,reply_markup=await menu(db))
+    try:
+        await m.answer(welcome,entities=entities,reply_markup=await menu(db))
+    except TelegramBadRequest:
+        logging.getLogger(__name__).exception('Premium emoji rejected by Telegram; retrying with plain keyboard/text')
+        await m.answer(welcome,reply_markup=await menu(db,include_custom_emoji=False))
+        await m.answer('ایموجی سفارشی در این ربات مجوز استفاده ندارد؛ عنوان و رنگ دکمه‌ها اعمال شد، اما آیکن متحرک را مالک Premium ربات باید فعال کند.')
 
 @router.message(Command('cancel'))
 async def cancel_flow(m,state,db):
