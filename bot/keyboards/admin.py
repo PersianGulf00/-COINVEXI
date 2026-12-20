@@ -43,6 +43,7 @@ def menu_button_actions(key,label,visible,color):
     return InlineKeyboardMarkup(inline_keyboard=[
         [B(text='✏️ عنوان + ایموجی متحرک',callback_data=f'ap:menulabel:{key}'),B(text='🎨 تغییر رنگ',callback_data=f'ap:menucolor:{key}')],
         [B(text='🙈 مخفی‌کردن' if visible else '👁 نمایش‌دادن',callback_data=f'ap:menutoggle:{key}')],
+        [B(text='↔️ جایگاه در چیدمان',callback_data=f'ap:layoutpick:{key}')],
         [B(text='⬅️ فهرست دکمه‌ها',callback_data='ap:menu')],
     ])
 def menu_colors(key,current):

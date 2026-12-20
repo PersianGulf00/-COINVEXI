@@ -1,9 +1,10 @@
 from aiogram.types import ReplyKeyboardMarkup,KeyboardButton,InlineKeyboardMarkup,InlineKeyboardButton
-from bot.filters.menu import DEFAULTS,DEFAULT_COLORS,LAYOUT
+from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
+from bot.services.menu_layout import get_layout
 
 async def menu(db,include_custom_emoji=True):
     rows=[]
-    for group in LAYOUT:
+    for group in await get_layout(db):
         row=[]
         for key in group:
             visible=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_visible',))

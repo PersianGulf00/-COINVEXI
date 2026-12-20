@@ -6,6 +6,7 @@ from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
 from bot.services.menu import send_menu
 from bot.states import Flow
 from bot.services.emoji import strip_custom_emoji_fallback
+from bot.services.menu_layout import get_layout,save_layout,place
 
 log=logging.getLogger(__name__); router=Router()
 def is_admin(uid,cfg): return uid in cfg.admin_ids
@@ -60,7 +61,30 @@ async def panel_actions(c,db,config,state):
             visible=(await setting(db,f'menu_{key}_visible','1'))!='0'
             color=await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key])
             items.append((key,label,visible,color if color!='default' else None))
-        await c.message.answer('دکمه‌های پایین ربات را ویرایش کن. رنگ‌های آبی، سبز و قرمز و آیکن Custom Emoji در Bot API جدید پشتیبانی می‌شوند؛ نمایش رنگ/آیکن به نسخه‌ی تلگرام کاربر بستگی دارد. ایموجی سفارشی برای آیکن باید طبق محدودیت تلگرام برای ربات مجاز باشد.',reply_markup=menu_editor(items))
+        await c.message.answer('چیدمان ردیف‌ها را با «جایگاه در چیدمان» هر دکمه کنترل کن: هر ردیف می‌تواند تک‌دکمه یا دو دکمه‌ی چپ/راست باشد. رنگ و ایموجی سفارشی هم از تنظیم همان دکمه قابل تغییر است.',reply_markup=menu_editor(items))
+    elif action=='layoutpick':
+        key=parts[2]
+        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
+        rows=await get_layout(db)
+        from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+        buttons=[]
+        for ri,row in enumerate(rows):
+            for ci in (0,1):
+                if ci==1 and len(row)<2: continue
+                title=' + '.join(await setting(db,f'menu_{k}_label',DEFAULTS[k]) for k in row)
+                buttons.append([InlineKeyboardButton(text=f"ردیف {ri+1}، {'چپ' if ci==0 else 'راست'}: {title[:35]}",callback_data=f'ap:layoutset:{key}:{ri}:{ci}')])
+        buttons.append([InlineKeyboardButton(text='ردیف تازه، تک‌دکمه',callback_data=f'ap:layoutset:{key}:{len(rows)}:0')])
+        buttons.append([InlineKeyboardButton(text='ردیف تازه، سمت راست',callback_data=f'ap:layoutset:{key}:{len(rows)}:1')])
+        buttons.append([InlineKeyboardButton(text='⬅️ برگشت',callback_data=f'ap:menubtn:{key}')])
+        await c.message.answer('جایگاه را انتخاب کن. هر ردیف Reply Keyboard حداکثر دو دکمه دارد؛ «چپ/راست» ترتیب دقیق را تعیین می‌کند. اگر جایگاه اشغال باشد، دکمه‌ی قبلی به ردیف مستقل بعدی منتقل می‌شود.',reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+    elif action=='layoutset':
+        key=parts[2]
+        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
+        try: rows=place(await get_layout(db),key,int(parts[3]),int(parts[4]))
+        except (ValueError,IndexError): return await c.answer('جایگاه نامعتبر است',show_alert=True)
+        await save_layout(db,rows)
+        await send_menu(c.message,'چیدمان ذخیره و روی حساب شما اعمال شد؛ کاربران دیگر با /start چیدمان را دریافت می‌کنند.',db)
+        await c.message.answer('برای چیدمان دکمه‌ی دیگری جایگاهش را انتخاب کن:',reply_markup=menu_editor([(k,await setting(db,f'menu_{k}_label',d),(await setting(db,f'menu_{k}_visible','1'))!='0',None) for k,d in DEFAULTS.items()]))
     elif action=='menubtn':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
