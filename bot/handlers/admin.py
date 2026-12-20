@@ -1,0 +1,150 @@
+import asyncio
+import logging
+import aiosqlite
+from aiogram import Router, F
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery
+from bot.states import Flow
+from bot.database.db import now
+
+log = logging.getLogger(__name__)
+router = Router()
+def allowed(uid, config): return uid in config.admin_ids
+
+@router.message(Command("admin"))
+async def panel(m, db, config):
+    if not allowed(m.from_user.id, config): return
+    s = await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status='open') tickets,(SELECT COALESCE(SUM(ABS(amount)),0) FROM transactions) volume")
+    await m.answer(f"پنل مدیریت COINVEXISHOP\nکاربران: {s['users']} | سفارش‌های منتظر: {s['pending']} | تیکت‌های باز: {s['tickets']}\nحجم دفترکل: {s['volume']:.2f} USDT\n\nفرمان‌ها:\n/user ID — جستجوی کاربر\n/balance ID مبلغ دلیل — تغییر کیف پول\n/block ID و /unblock ID\n/price SYMBOL VALUE — قیمت دستی\n/rates SYMBOL markup fee — سود و کارمزد درصدی\n/toggle SYMBOL buy|sell on|off\n/setting KEY VALUE — تنظیمات عمومی\n/reply TICKET_ID متن — پاسخ تیکت\n/close TICKET_ID — بستن تیکت\n/broadcast متن — ارسال همگانی")
+
+@router.message(Command("user"))
+async def find_user(m, db, config):
+    if not allowed(m.from_user.id, config): return
+    try: uid=int(m.text.split(maxsplit=1)[1])
+    except (ValueError,IndexError): return await m.answer("استفاده: /user <telegram_id>")
+    u=await db.fetchone("SELECT * FROM users WHERE id=?",(uid,))
+    await m.answer(f"ID: {u['id']}\nنام: {u['full_name']}\nنام کاربری: @{u['username'] or 'ندارد'}\nموجودی: {u['balance']:.2f}\nمسدود: {'بله' if u['blocked'] else 'خیر'}\nثبت: {u['created_at']}" if u else "کاربر پیدا نشد.")
+
+@router.message(Command("balance"))
+async def balance(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    try: _,uid,delta,*reason=m.text.split(); uid=int(uid); delta=float(delta)
+    except (ValueError,IndexError): return await m.answer("/balance <id> <مبلغ مثبت/منفی> <دلیل>")
+    ok=await db.change_balance(uid,delta," ".join(reason) or "اصلاح ادمین")
+    await m.answer("موجودی و دفترکل بروزرسانی شد." if ok else "کاربر ناموجود یا موجودی منفی می‌شود.")
+
+async def set_block(m, db, config, value):
+    if not allowed(m.from_user.id,config): return
+    try: uid=int(m.text.split()[1])
+    except (ValueError,IndexError): return await m.answer("شناسه کاربر را وارد کنید.")
+    await db.execute("UPDATE users SET blocked=? WHERE id=?",(value,uid)); await m.answer("انجام شد.")
+@router.message(Command("block"))
+async def block(m,db,config): await set_block(m,db,config,1)
+@router.message(Command("unblock"))
+async def unblock(m,db,config): await set_block(m,db,config,0)
+
+@router.message(Command("price"))
+async def set_price(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    try: _,symbol,value=m.text.split(); value=float(value)
+    except (ValueError,IndexError): return await m.answer("/price <SYMBOL> <قیمت>")
+    if value<0: return await m.answer("قیمت منفی مجاز نیست.")
+    if value == 0:
+        await db.execute("UPDATE prices SET override=NULL WHERE symbol=?",(symbol.upper(),))
+        await m.answer("قیمت دستی حذف شد؛ قیمت API/کش استفاده خواهد شد.")
+    else:
+        await db.update_price(symbol.upper(),override=value)
+        await m.answer("قیمت دستی ذخیره شد.")
+
+@router.message(Command("rates"))
+async def rates(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    try: _,symbol,markup,fee=m.text.split(); markup=float(markup); fee=float(fee)
+    except (ValueError,IndexError): return await m.answer("/rates <SYMBOL> <markup%> <fee%>")
+    if min(markup,fee)<0 or max(markup,fee)>500: return await m.answer("درصد باید بین صفر تا ۵۰۰ باشد.")
+    await db.update_price(symbol.upper(),markup=markup,fee=fee); await m.answer("درصد سود و کارمزد تنظیم شد.")
+
+@router.message(Command("toggle"))
+async def toggle(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    try: _,symbol,side,value=m.text.split(); symbol=symbol.upper(); value=int(value.lower() in ('on','1','yes'))
+    except ValueError: return await m.answer("/toggle <SYMBOL> <buy|sell> <on|off>")
+    except Exception: return await m.answer("/toggle <SYMBOL> <buy|sell> <on|off>")
+    if side not in ('buy','sell'): return await m.answer("بخش باید buy یا sell باشد.")
+    if not await db.price(symbol): await db.update_price(symbol,price=0)
+    col='buy_enabled' if side=='buy' else 'sell_enabled'
+    await db.execute(f"UPDATE prices SET {col}=? WHERE symbol=?",(value,symbol)); await m.answer("تنظیم شد.")
+
+@router.message(Command("setting"))
+async def setting(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    try: _,key,value=m.text.split(maxsplit=2)
+    except ValueError: return await m.answer("/setting <support_username|welcome|rules|payment_info> <value>")
+    await db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value)); await m.answer("تنظیم ذخیره شد.")
+
+@router.message(Command("reply"))
+async def reply(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    try: _,tid,text=m.text.split(maxsplit=2); tid=int(tid)
+    except ValueError: return await m.answer("/reply <ticket_id> <متن پاسخ>")
+    t=await db.fetchone("SELECT * FROM tickets WHERE id=?",(tid,))
+    if not t: return await m.answer("تیکت پیدا نشد.")
+    await db.execute("INSERT INTO ticket_messages(ticket_id,sender_id,body,created_at) VALUES(?,?,?,?)",(tid,m.from_user.id,text,now()))
+    await db.execute("UPDATE tickets SET status='answered',updated_at=? WHERE id=?",(now(),tid))
+    try: await m.bot.send_message(t['user_id'],f"پاسخ تیکت #{tid}:\n{text}")
+    except Exception: log.exception("ارسال پاسخ تیکت ناموفق بود")
+    await m.answer("پاسخ ارسال شد.")
+
+@router.message(Command("close"))
+async def close(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    try: tid=int(m.text.split()[1])
+    except (ValueError,IndexError): return await m.answer("/close <ticket_id>")
+    t=await db.fetchone("SELECT user_id FROM tickets WHERE id=?",(tid,))
+    if not t: return await m.answer("تیکت پیدا نشد.")
+    await db.execute("UPDATE tickets SET status='closed',updated_at=? WHERE id=?",(now(),tid)); await m.bot.send_message(t['user_id'],f"تیکت #{tid} بسته شد."); await m.answer("تیکت بسته شد.")
+
+@router.message(Command("broadcast"))
+async def broadcast(m,db,config):
+    if not allowed(m.from_user.id,config): return
+    text=m.text.partition(' ')[2].strip()
+    if not text: return await m.answer("/broadcast <متن پیام>")
+    users=await db.fetchall("SELECT id FROM users WHERE blocked=0")
+    sent=failed=0
+    for row in users:
+        try: await m.bot.send_message(row['id'],text); sent+=1
+        except Exception: failed+=1
+        await asyncio.sleep(.04)
+    await m.answer(f"ارسال تمام شد. موفق: {sent}، ناموفق: {failed}")
+
+@router.callback_query(F.data.startswith("decide:"))
+async def decide(c,db,config,state):
+    if not allowed(c.from_user.id,config): return await c.answer("دسترسی ندارید",show_alert=True)
+    try: _,action,oid=c.data.split(":"); oid=int(oid)
+    except ValueError: return await c.answer("درخواست نامعتبر است",show_alert=True)
+    row=await db.fetchone("SELECT * FROM orders WHERE id=?",(oid,))
+    if not row or row['status']!='pending': return await c.answer("قبلاً بررسی شده است",show_alert=True)
+    if action == 'no':
+        await state.set_state(Flow.admin_reject); await state.update_data(order_id=oid)
+        await c.message.answer(f"دلیل رد سفارش #{oid} را در یک پیام بفرستید؛ برای لغو /cancel را بزنید.")
+        return await c.answer()
+    approved=action=='yes'
+    if row['kind']=='topup': result=await db.decide_topup(oid,c.from_user.id,approved)
+    elif row['kind']=='purchase': result=await db.settle_wallet_order(oid,c.from_user.id,approved)
+    elif row['kind']=='sell':
+        async with aiosqlite.connect(db.path) as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            cur=await (await conn.execute("SELECT * FROM orders WHERE id=?",(oid,))).fetchone()
+            if not cur or cur[7]!='pending': await conn.rollback(); result=None
+            else:
+                if approved and row['payment_method']=='wallet':
+                    u=await (await conn.execute("SELECT balance FROM users WHERE id=?",(row['user_id'],))).fetchone(); bal=u[0]+row['total']
+                    await conn.execute("UPDATE users SET balance=? WHERE id=?",(bal,row['user_id']))
+                    await conn.execute("INSERT INTO transactions(user_id,kind,amount,balance_after,reference,reason,created_at) VALUES(?,?,?,?,?,?,?)",(row['user_id'],'sell_credit',row['total'],bal,str(oid),'فروش ارز تایید شد',now()))
+                await conn.execute("UPDATE orders SET status=?,admin_id=?,updated_at=? WHERE id=?",('approved' if approved else 'rejected',c.from_user.id,now(),oid)); await conn.commit(); result=dict(row)
+    else: result=None
+    if not result: return await c.answer("عملیات انجام نشد",show_alert=True)
+    status='تایید شد' if approved else 'رد شد'
+    try: await c.bot.send_message(row['user_id'],f"درخواست #{oid} {status}"+("؛ معادل سفارش به کیف پول افزوده شد." if approved and row['kind']=='sell' and row['payment_method']=='wallet' else ""))
+    except Exception: log.exception("اعلان وضعیت سفارش ناموفق بود")
+    await c.message.edit_reply_markup(reply_markup=None); await c.answer(status)
