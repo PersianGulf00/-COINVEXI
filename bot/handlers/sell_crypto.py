@@ -10,7 +10,7 @@ async def choose(c,state,db):
     if not p or not p["sell_enabled"]: await c.answer("خرید این ارز موقتاً غیرفعال است",show_alert=True); return
     rate=float(p["override"] if p["override"] is not None else p["price"])*(1-float(p["fee"])/100)
     if rate<=0: await c.answer("قیمت هنوز در دسترس نیست",show_alert=True); return
-    await state.update_data(symbol=symbol,rate=rate); await state.set_state(Flow.sell_quantity); await c.message.answer(f"نرخ خرید از شما: {rate:.6g} USDT/{symbol}. مقدار را وارد کنید:"); await c.answer()
+    await state.update_data(symbol=symbol,rate=rate); await state.set_state(Flow.sell_quantity); await c.message.answer(f"نرخ خرید از شما: {rate:,.0f} ریال/{symbol}. مقدار را وارد کنید:"); await c.answer()
 @router.message(Flow.sell_quantity)
 async def amount(m,state):
     try:q=float(m.text)
@@ -20,11 +20,11 @@ async def amount(m,state):
 @router.message(Flow.sell_info)
 async def info(m,state,db,config):
     d=await state.get_data(); text=m.text or m.caption or "فایل پیوست"; method="wallet" if "wallet" in text.lower() else "manual"
-    oid=await db.create_order(m.from_user.id,"sell",d["symbol"],d["quantity"],d["rate"],d["quantity"]*d["rate"],method,text)
+    oid=await db.create_order(m.from_user.id,"sell",d["symbol"],d["quantity"],d["rate"],round(d["quantity"]*d["rate"]),method,text)
     await m.answer(f"درخواست فروش #{oid} در صف بررسی دستی است. مبلغ کیف پول تنها پس از تایید ادمین ثبت می‌شود."); await state.clear()
     from bot.keyboards.common import admin_order
     for a in config.admin_ids:
-        await m.bot.send_message(a,f"فروش ارز #{oid} کاربر {m.from_user.id}: {d['quantity']} {d['symbol']}، مبلغ {d['quantity']*d['rate']:.2f}\n{text}",reply_markup=admin_order(oid))
+        await m.bot.send_message(a,f"فروش ارز #{oid} کاربر {m.from_user.id}: {d['quantity']} {d['symbol']}، مبلغ {round(d['quantity']*d['rate']):,.0f} ریال\n{text}",reply_markup=admin_order(oid))
         if m.photo or m.document:
             try: await m.copy_to(a)
             except Exception: pass

@@ -1,0 +1,32 @@
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton as B
+
+def admin_home():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [B(text="📊 آمار",callback_data="ap:stats"),B(text="📥 سفارش‌های منتظر",callback_data="ap:orders")],
+        [B(text="💰 قیمت‌ها و نرخ ارز",callback_data="ap:prices"),B(text="🛒 محصولات",callback_data="ap:products")],
+        [B(text="👤 کاربران",callback_data="ap:users"),B(text="🎫 تیکت‌ها",callback_data="ap:tickets")],
+        [B(text="⚙️ تنظیمات ربات",callback_data="ap:settings"),B(text="📣 پیام همگانی",callback_data="ap:broadcast")],
+    ])
+def back(target="home"):
+    return InlineKeyboardMarkup(inline_keyboard=[[B(text="⬅️ بازگشت",callback_data=f"ap:{target}")]])
+def settings():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [B(text="👋 پیام شروع",callback_data="ap:edit:welcome"),B(text="📜 قوانین",callback_data="ap:edit:rules")],
+        [B(text="💳 اطلاعات پرداخت",callback_data="ap:edit:payment_info"),B(text="☎️ پشتیبانی",callback_data="ap:edit:support_username")],
+        [B(text="🌟 ایموجی پرمیوم",callback_data="ap:emoji"),B(text="⬅️ منوی اصلی",callback_data="ap:home")],
+    ])
+def product_list(items):
+    rows=[]
+    for p in items:
+        state="🟢" if p['buy_enabled'] else "🔴"
+        rows.append([B(text=f"{state} {p['symbol']} | نرخ: {p['price']:,.0f} ریال",callback_data=f"ap:item:{p['symbol']}")])
+    rows.append([B(text="⬅️ منوی اصلی",callback_data="ap:home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+def product_actions(symbol,p):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [B(text="✏️ قیمت دستی (ریال)",callback_data=f"ap:setoverride:{symbol}"),B(text="🌐 نرخ خودکار",callback_data=f"ap:clearoverride:{symbol}")],
+        [B(text=f"📈 سود: {p['markup']}٪",callback_data=f"ap:setmarkup:{symbol}"),B(text=f"📉 کارمزد خرید: {p['fee']}٪",callback_data=f"ap:setfee:{symbol}")],
+        [B(text=f"🛒 خرید {'روشن' if p['buy_enabled'] else 'خاموش'}",callback_data=f"ap:togglebuy:{symbol}"),B(text=f"💱 فروش {'روشن' if p['sell_enabled'] else 'خاموش'}",callback_data=f"ap:togglesell:{symbol}")],
+        [B(text="⬅️ فهرست محصولات",callback_data="ap:products")],
+    ])
+def input_cancel(): return InlineKeyboardMarkup(inline_keyboard=[[B(text="لغو",callback_data="ap:cancel")]])

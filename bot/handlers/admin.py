@@ -14,8 +14,9 @@ def allowed(uid, config): return uid in config.admin_ids
 @router.message(Command("admin"))
 async def panel(m, db, config):
     if not allowed(m.from_user.id, config): return
-    s = await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status='open') tickets,(SELECT COALESCE(SUM(ABS(amount)),0) FROM transactions) volume")
-    await m.answer(f"پنل مدیریت COINVEXISHOP\nکاربران: {s['users']} | سفارش‌های منتظر: {s['pending']} | تیکت‌های باز: {s['tickets']}\nحجم دفترکل: {s['volume']:.2f} USDT\n\nفرمان‌ها:\n/user ID — جستجوی کاربر\n/balance ID مبلغ دلیل — تغییر کیف پول\n/block ID و /unblock ID\n/price SYMBOL VALUE — قیمت دستی\n/rates SYMBOL markup fee — سود و کارمزد درصدی\n/toggle SYMBOL buy|sell on|off\n/setting KEY VALUE — تنظیمات عمومی\n/reply TICKET_ID متن — پاسخ تیکت\n/close TICKET_ID — بستن تیکت\n/broadcast متن — ارسال همگانی")
+    from bot.keyboards.admin import admin_home
+    s=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets")
+    await m.answer(f"پنل مدیریت COINVEXISHOP\n\nکاربران: {s['users']} | سفارش‌های منتظر: {s['pending']} | تیکت‌های باز: {s['tickets']}\nیک بخش را انتخاب کن:",reply_markup=admin_home())
 
 @router.message(Command("user"))
 async def find_user(m, db, config):
@@ -23,7 +24,7 @@ async def find_user(m, db, config):
     try: uid=int(m.text.split(maxsplit=1)[1])
     except (ValueError,IndexError): return await m.answer("استفاده: /user <telegram_id>")
     u=await db.fetchone("SELECT * FROM users WHERE id=?",(uid,))
-    await m.answer(f"ID: {u['id']}\nنام: {u['full_name']}\nنام کاربری: @{u['username'] or 'ندارد'}\nموجودی: {u['balance']:.2f}\nمسدود: {'بله' if u['blocked'] else 'خیر'}\nثبت: {u['created_at']}" if u else "کاربر پیدا نشد.")
+    await m.answer(f"ID: {u['id']}\nنام: {u['full_name']}\nنام کاربری: @{u['username'] or 'ندارد'}\nموجودی: {u['balance']:,.0f} ریال\nمسدود: {'بله' if u['blocked'] else 'خیر'}\nثبت: {u['created_at']}" if u else "کاربر پیدا نشد.")
 
 @router.message(Command("balance"))
 async def balance(m,db,config):
@@ -143,6 +144,7 @@ async def decide(c,db,config,state):
                     await conn.execute("INSERT INTO transactions(user_id,kind,amount,balance_after,reference,reason,created_at) VALUES(?,?,?,?,?,?,?)",(row['user_id'],'sell_credit',row['total'],bal,str(oid),'فروش ارز تایید شد',now()))
                 await conn.execute("UPDATE orders SET status=?,admin_id=?,updated_at=? WHERE id=?",('approved' if approved else 'rejected',c.from_user.id,now(),oid)); await conn.commit(); result=dict(row)
     else: result=None
+    if result == 'insufficient': return await c.answer('موجودی کیف پول کاربر کافی نیست؛ سفارش باز ماند.',show_alert=True)
     if not result: return await c.answer("عملیات انجام نشد",show_alert=True)
     status='تایید شد' if approved else 'رد شد'
     try: await c.bot.send_message(row['user_id'],f"درخواست #{oid} {status}"+("؛ معادل سفارش به کیف پول افزوده شد." if approved and row['kind']=='sell' and row['payment_method']=='wallet' else ""))

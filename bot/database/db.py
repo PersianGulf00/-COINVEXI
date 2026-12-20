@@ -8,7 +8,7 @@ SCHEMA = """
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS transactions(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, amount REAL NOT NULL, balance_after REAL NOT NULL, reference TEXT, reason TEXT, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS prices(symbol TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, markup REAL NOT NULL DEFAULT 10, fee REAL NOT NULL DEFAULT 5, override REAL, buy_enabled INTEGER NOT NULL DEFAULT 1, sell_enabled INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS prices(symbol TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, markup REAL NOT NULL DEFAULT 10, fee REAL NOT NULL DEFAULT 5, override REAL, buy_enabled INTEGER NOT NULL DEFAULT 1, sell_enabled INTEGER NOT NULL DEFAULT 1, base_usd REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, item TEXT NOT NULL, quantity REAL NOT NULL, unit_price REAL NOT NULL, total REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending', payment_method TEXT, details TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, admin_id INTEGER, reject_reason TEXT);
 CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ticket_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL REFERENCES tickets(id), sender_id INTEGER NOT NULL, body TEXT, file_id TEXT, file_type TEXT, created_at TEXT NOT NULL);
@@ -23,8 +23,13 @@ class Database:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         async with aiosqlite.connect(self.path) as db:
             await db.executescript(SCHEMA); await db.commit()
-            for symbol, price in (("TON", 0.0), ("TRX", 0.0), ("STARS", 0.02), ("PREMIUM_3M", 12.0), ("PREMIUM_6M", 20.0), ("PREMIUM_12M", 36.0)):
-                await db.execute("INSERT OR IGNORE INTO prices(symbol,price,updated_at) VALUES(?,?,?)", (symbol, price, now()))
+            columns={r[1] for r in await (await db.execute("PRAGMA table_info(prices)")).fetchall()}
+            if "base_usd" not in columns:
+                await db.execute("ALTER TABLE prices ADD COLUMN base_usd REAL NOT NULL DEFAULT 0")
+                await db.execute("UPDATE prices SET base_usd=price WHERE symbol!='USD_IRR'")
+            seed=(("TON",0.0),("TRX",0.0),("STARS",0.02),("PREMIUM_3M",12.0),("PREMIUM_6M",20.0),("PREMIUM_12M",36.0),("USD_IRR",0.0))
+            for symbol, price in seed:
+                await db.execute("INSERT OR IGNORE INTO prices(symbol,price,base_usd,updated_at) VALUES(?,?,?,?)",(symbol,price,price,now()))
             await db.commit()
     async def execute(self, sql, params=()):
         async with aiosqlite.connect(self.path) as db:
@@ -47,8 +52,7 @@ class Database:
             db.row_factory=aiosqlite.Row; await db.execute("BEGIN IMMEDIATE")
             row=await (await db.execute("SELECT * FROM orders WHERE id=?",(order_id,))).fetchone()
             if not row or row["status"]!="pending": await db.rollback(); return None
-            if approved:
-                if row["payment_method"]!="wallet": await db.rollback(); return None
+            if approved and row["payment_method"]=="wallet":
                 u=await (await db.execute("SELECT balance FROM users WHERE id=?",(row["user_id"],))).fetchone()
                 if not u or u["balance"] < row["total"]: await db.rollback(); return "insufficient"
                 balance=u["balance"]-row["total"]

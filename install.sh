@@ -76,6 +76,7 @@ WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
 systemctl enable --now "${APP_NAME}.service"
+systemctl restart "${APP_NAME}.service"
 echo
 systemctl --no-pager --full status "${APP_NAME}.service" || true
 echo "نصب کامل شد. مشاهده لاگ: journalctl -u ${APP_NAME} -f"
