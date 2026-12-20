@@ -6,7 +6,7 @@ from bot.keyboards.admin import admin_home,back,settings,product_list,product_ac
 from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
 from bot.keyboards.common import menu as make_reply_menu
 from bot.states import Flow
-from bot.services.emoji import premium_prefix
+from bot.services.emoji import premium_prefix,strip_custom_emoji_fallback
 
 log=logging.getLogger(__name__); router=Router()
 def is_admin(uid,cfg): return uid in cfg.admin_ids
@@ -69,12 +69,12 @@ async def panel_actions(c,db,config,state):
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
         label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); visible=(await setting(db,f'menu_{key}_visible','1'))!='0'
         color=await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key]); emoji=await setting(db,f'menu_{key}_emoji','')
-        await c.message.answer(f"دکمه: {label}\nوضعیت: {'نمایش' if visible else 'مخفی'}\nرنگ: {color}\nآیکن ایموجی سفارشی: {'ثبت‌شده' if emoji else 'ندارد'}",reply_markup=menu_button_actions(key,label,visible,color,bool(emoji)))
+        await c.message.answer(f"دکمه: {label}\nوضعیت: {'نمایش' if visible else 'مخفی'}\nرنگ: {color}\nآیکن ایموجی سفارشی: {'ثبت‌شده' if emoji else 'ندارد'}",reply_markup=menu_button_actions(key,label,visible,color))
     elif action=='menulabel':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
         await state.set_state(Flow.admin_input); await state.update_data(panel_action='menulabel',menu_key=key)
-        await c.message.answer('عنوان جدید دکمه را بفرست (ایموجی معمولی مجاز است):',reply_markup=input_cancel())
+        await c.message.answer('عنوان دکمه را به‌صورت یک پیام بنویس. اگر ایموجی متحرک Premium را همراه متن بفرستی، شناسه‌اش خودکار از همان پیام گرفته و به‌عنوان آیکن دکمه ثبت می‌شود؛ نیازی به واردکردن شناسه یا فرستادن در جای دیگر نیست.',reply_markup=input_cancel())
     elif action=='menucolor':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
@@ -86,7 +86,7 @@ async def panel_actions(c,db,config,state):
         await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_color',color))
         await c.message.answer('رنگ ذخیره شد؛ کیبورد حساب شما بروزرسانی شد. برای کاربران دیگر /start بفرستید.',reply_markup=await make_reply_menu(db))
         label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); visible=(await setting(db,f'menu_{key}_visible','1'))!='0'; emoji=await setting(db,f'menu_{key}_emoji','')
-        await c.message.answer('تنظیم همین دکمه:',reply_markup=menu_button_actions(key,label,visible,color,bool(emoji)))
+        await c.message.answer('تنظیم همین دکمه:',reply_markup=menu_button_actions(key,label,visible,color))
     elif action=='menuemoji':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
@@ -99,7 +99,7 @@ async def panel_actions(c,db,config,state):
         await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_visible','0' if current else '1'))
         label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); new_visible=not current
         await c.message.answer('کیبورد جدید روی حساب شما اعمال شد. سایر کاربران برای دریافت آن /start را بزنند.',reply_markup=await make_reply_menu(db))
-        await c.message.answer('ویرایش همین دکمه:',reply_markup=menu_button_actions(key,label,new_visible))
+        await c.message.answer('ویرایش همین دکمه:',reply_markup=menu_button_actions(key,label,new_visible,await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key])))
     elif action=='edit':
         key=parts[2]; await state.set_state(Flow.admin_input); await state.update_data(panel_action='setting',setting_key=key)
         await c.message.answer(f"مقدار جدید برای {key} را بفرستید:",reply_markup=input_cancel())
@@ -154,7 +154,7 @@ async def save_emoji(m,state,db,config):
 @router.message(Flow.admin_input, lambda m: not (m.text or "").startswith("/"))
 async def admin_input(m,state,db,config):
     if not is_admin(m.from_user.id,config): return
-    data=await state.get_data(); action=data.get('panel_action'); text=(m.text or '').strip()
+    data=await state.get_data(); action=data.get('panel_action'); raw_text=m.text or ''; text=raw_text.strip()
     if not text: return await m.answer('لطفاً ورودی را به‌صورت متن ارسال کنید.')
     if action in ('setoverride','setmarkup','setfee'):
         try: value=float(text.replace(',',''))
@@ -170,8 +170,13 @@ async def admin_input(m,state,db,config):
     elif action=='menulabel':
         key=data.get('menu_key')
         if key not in DEFAULTS: return await m.answer('کلید دکمه نامعتبر است.')
-        if len(text)>64: return await m.answer('عنوان حداکثر ۶۴ نویسه باشد.')
-        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_label',text))
+        label,custom_id=strip_custom_emoji_fallback(raw_text,m.entities)
+        label=label.strip()
+        if not label: return await m.answer('عنوان دکمه نمی‌تواند خالی باشد؛ متن و ایموجی متحرک را در همان پیام بفرست.')
+        if len(label)>64: return await m.answer('عنوان دکمه حداکثر ۶۴ نویسه باشد.')
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_label',label))
+        if custom_id:
+            await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_emoji',custom_id))
         await state.clear()
         await m.answer('عنوان ذخیره شد؛ کیبورد روی حساب شما بروزرسانی شد. کاربران دیگر پس از /start عنوان جدید را می‌بینند.',reply_markup=await make_reply_menu(db))
         items=[]

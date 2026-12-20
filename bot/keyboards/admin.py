@@ -39,10 +39,9 @@ def menu_editor(items):
         rows.append([B(text=f"{mark} | {color_names.get(color,'⚪')} | {label}",callback_data=f"ap:menubtn:{key}")])
     rows.append([B(text='⬅️ تنظیمات',callback_data='ap:settings')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
-def menu_button_actions(key,label,visible,color,has_emoji):
+def menu_button_actions(key,label,visible,color):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [B(text='✏️ تغییر عنوان',callback_data=f'ap:menulabel:{key}'),B(text='🎨 تغییر رنگ',callback_data=f'ap:menucolor:{key}')],
-        [B(text='🌟 تنظیم ایموجی Premium' if not has_emoji else '🌟 تغییر ایموجی Premium',callback_data=f'ap:menuemoji:{key}')],
+        [B(text='✏️ عنوان + ایموجی متحرک',callback_data=f'ap:menulabel:{key}'),B(text='🎨 تغییر رنگ',callback_data=f'ap:menucolor:{key}')],
         [B(text='🙈 مخفی‌کردن' if visible else '👁 نمایش‌دادن',callback_data=f'ap:menutoggle:{key}')],
         [B(text='⬅️ فهرست دکمه‌ها',callback_data='ap:menu')],
     ])
