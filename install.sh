@@ -30,7 +30,7 @@ if [[ -z "$BOT_TOKEN" ]]; then read -rp "Telegram Bot Token: " BOT_TOKEN </dev/t
 [[ -n "$BOT_TOKEN" ]] || { echo "توکن خالی است." >&2; exit 1; }
 if [[ -z "$ADMIN_IDS" ]]; then read -rp "شناسه عددی ادمین‌ها (با کاما جدا): " ADMIN_IDS </dev/tty; fi
 [[ "$ADMIN_IDS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "ADMIN_IDS نامعتبر است." >&2; exit 1; }
-if [[ -z "$SUPPORT_USERNAME" ]]; then read -rp "نام کاربری پشتیبانی (اختیاری، مانند @support): " SUPPORT_USERNAME </dev/tty || true; fi
+SUPPORT_USERNAME="${SUPPORT_USERNAME:-}"
 
 apt-get update
 apt-get install -y "$PYTHON_BIN" python3-venv python3-pip ca-certificates

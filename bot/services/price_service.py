@@ -4,9 +4,9 @@ from bs4 import BeautifulSoup
 from bot.database.db import now
 
 log=logging.getLogger(__name__)
+TABDEAL_URL="https://api-web.tabdeal.org/r/plots/currencies/dynamic-info/"
 NOBITEX_URL="https://apiv2.nobitex.ir/market/stats"
 NOBITEX_FALLBACK_URL="https://api.nobitex.ir/market/stats"
-COINGECKO_URL="https://api.coingecko.com/api/v3/simple/price"
 IDS={"TON":"the-open-network","TRX":"tron"}
 FRAGMENT_PAGES={"STARS":"https://fragment.com/stars/buy","PREMIUM_3M":"https://fragment.com/premium/gift","PREMIUM_6M":"https://fragment.com/premium/gift","PREMIUM_12M":"https://fragment.com/premium/gift"}
 
@@ -61,53 +61,75 @@ class PriceService:
                     await self.db.execute("UPDATE prices SET base_ton=?,updated_at=? WHERE symbol=?",(amount,now(),symbol))
                 else: log.warning('Fragment page parse returned no %s quote; keep cached value',symbol)
             except Exception: log.exception('Fragment quote fetch failed for %s; keep cached value',symbol)
+    async def _tabdeal_quotes(self,session):
+        """Tabdeal public display feed reports IRT prices in toman; convert to rial (×10)."""
+        data=await self._json(session,TABDEAL_URL)
+        currencies=data.get('currencies') if isinstance(data,dict) else None
+        if not isinstance(currencies,dict): raise ValueError('Tabdeal response missing currencies map')
+        def quote(asset,quote):
+            pair=currencies.get(asset,{}).get(quote,{})
+            try:
+                value=float(pair.get('price'))
+                return value if value>0 else None
+            except (AttributeError,TypeError,ValueError): return None
+        usdt_toman=quote('USDT','IRT')
+        usdt_irr=usdt_toman*10 if usdt_toman else None
+        result={}
+        for symbol in ('TON','TRX'):
+            toman=quote(symbol,'IRT') or (quote('TONCOIN','IRT') if symbol=='TON' else None)
+            if toman: result[symbol]=toman*10
+            else:
+                tether=quote(symbol,'USDT') or (quote('TONCOIN','USDT') if symbol=='TON' else None)
+                if tether and usdt_irr: result[symbol]=tether*usdt_irr
+        return usdt_irr,result
+    async def _nobitex_quotes(self,session):
+        stats=None
+        for endpoint in (NOBITEX_URL,NOBITEX_FALLBACK_URL):
+            try:
+                payload=await self._json(session,endpoint)
+                if payload.get('status')=='ok' and isinstance(payload.get('stats'),dict):
+                    stats=payload['stats']; break
+                raise ValueError('Nobitex response missing stats')
+            except Exception: log.warning('Nobitex fallback unavailable: %s',endpoint,exc_info=True)
+        if not stats: return None,{}
+        return self._market_price(stats,'usdt-rls','usdt-irr'),{
+            'TON':self._market_price(stats,'ton-rls','ton-irr'),
+            'TRX':self._market_price(stats,'trx-rls','trx-irr')}
     async def refresh(self):
         timeout=aiohttp.ClientTimeout(total=18)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            stats=None
-            for endpoint in (NOBITEX_URL,NOBITEX_FALLBACK_URL):
-                try:
-                    payload=await self._json(session,endpoint)
-                    if payload.get('status')=='ok' and isinstance(payload.get('stats'),dict):
-                        stats=payload['stats']; break
-                    raise ValueError('Nobitex response has no stats/status ok')
-                except Exception: log.warning('Nobitex public price endpoint unavailable: %s',endpoint,exc_info=True)
-            usdt_irr=None; ton_irr=None; trx_irr=None; ton_usdt=None
-            if stats is not None:
-                usdt_irr=self._market_price(stats,'usdt-rls','usdt-irr')
-                ton_irr=self._market_price(stats,'ton-rls','ton-irr')
-                trx_irr=self._market_price(stats,'trx-rls','trx-irr')
-                ton_usdt=self._market_price(stats,'ton-usdt','ton-usd')
-                if usdt_irr:
-                    fx=await self.db.price('USD_IRR')
-                    rate=float(fx['override'] if fx and fx['override'] is not None else usdt_irr)
-                    await self.db.execute("UPDATE prices SET price=?,updated_at=? WHERE symbol='USD_IRR'",(rate,now()))
-                else:
-                    fx=await self.db.price('USD_IRR'); rate=float((fx or {}).get('override') or (fx or {}).get('price') or 0)
-                if ton_irr is None and ton_usdt and rate: ton_irr=ton_usdt*rate
-                if not trx_irr:
-                    trx_usdt=self._market_price(stats,'trx-usdt','trx-usd')
-                    if trx_usdt and rate: trx_irr=trx_usdt*rate
-                for symbol,value in (("TON",ton_irr),("TRX",trx_irr)):
-                    if value and value>0:
-                        await self.db.execute("UPDATE prices SET price=?,base_usd=?,updated_at=? WHERE symbol=?",(value,value/rate if rate else 0,now(),symbol))
+            source='Tabdeal'
+            try: usdt_irr,quotes=await self._tabdeal_quotes(session)
+            except Exception:
+                log.exception('Tabdeal public market feed failed; trying Nobitex fallback')
+                source='Nobitex fallback'
+                usdt_irr,quotes=await self._nobitex_quotes(session)
+            fx=await self.db.price('USD_IRR')
+            if usdt_irr and usdt_irr>0:
+                # USD_IRR is kept as a compatibility key, but contains the local USDT/IRR market quote.
+                rate=float(fx['override'] if fx and fx['override'] is not None else usdt_irr)
+                await self.db.execute("UPDATE prices SET price=?,updated_at=? WHERE symbol='USD_IRR'",(rate,now()))
+                await self.db.execute("INSERT INTO settings(key,value) VALUES('live_price_source',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(source,))
             else:
-                fx=await self.db.price('USD_IRR'); rate=float((fx or {}).get('override') or (fx or {}).get('price') or 0)
-                if rate>0:
+                rate=float((fx or {}).get('override') or (fx or {}).get('price') or 0)
+            for symbol in ('TON','TRX'):
+                value=quotes.get(symbol)
+                if not value and rate>0:
+                    # If the Iranian venue omits that pair, use a public USD quote against its local USDT rate.
                     try:
-                        data=await self._json(session,self.url,params={'ids':','.join(IDS.values()),'vs_currencies':'usd'})
-                        for symbol,cid in IDS.items():
-                            value=float(data[cid]['usd'])*rate
-                            await self.db.execute("UPDATE prices SET price=?,base_usd=?,updated_at=? WHERE symbol=?",(value,float(data[cid]['usd']),now(),symbol))
-                    except Exception: log.exception('Fallback crypto USD quotes failed; keeping last cached exchange prices')
+                        data=await self._json(session,self.url,params={'ids':IDS[symbol],'vs_currencies':'usd'})
+                        usd=float(data[IDS[symbol]]['usd'])
+                        value=usd*rate
+                    except Exception: log.warning('No local %s quote or USD fallback; retaining cached price',symbol,exc_info=True)
+                if value and value>0:
+                    await self.db.execute("UPDATE prices SET price=?,base_usd=?,updated_at=? WHERE symbol=?",(value,value/rate if rate else 0,now(),symbol))
             await self._fragment_prices(session)
-            fx=await self.db.price('USD_IRR'); rate=float((fx or {}).get('override') or (fx or {}).get('price') or 0)
-            ton=await self.db.price('TON'); ton_rate=float((ton or {}).get('override') or (ton or {}).get('price') or 0)
-            if rate>0:
+            ton=await self.db.price('TON')
+            ton_rate=float((ton or {}).get('override') if ton and ton.get('override') is not None else (ton or {}).get('price') or 0)
+            if ton_rate>0:
                 for symbol in FRAGMENT_PAGES:
                     row=await self.db.price(symbol)
-                    # Fragment's displayed TON quantity × the Iranian exchange's current TON/Rial price.
-                    if row and row['base_ton']>0 and ton_rate>0:
+                    if row and row['base_ton']>0:
                         await self.db.execute("UPDATE prices SET price=?,updated_at=? WHERE symbol=?",(float(row['base_ton'])*ton_rate,now(),symbol))
     async def run(self):
         while True:

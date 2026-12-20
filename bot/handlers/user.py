@@ -23,8 +23,9 @@ async def live_prices(m,db):
         sell=base*(1+float(p['markup'])/100)
         lines.append(f"{names.get(p['symbol'],p['symbol'])}: {sell:,.0f} ریال"+(" | فروش ارز به ما: "+f"{base*(1-float(p['fee'])/100):,.0f} ریال" if p['symbol'] in ('TON','TRX') else ''))
     fx=await db.price('USD_IRR')
+    source=await db.fetchone("SELECT value FROM settings WHERE key='live_price_source'")
     last=max((p['updated_at'] for p in rows),default='—')
-    lines.extend([f"نرخ مرجع USD/IRR: {((fx or {}).get('override') or (fx or {}).get('price') or 0):,.0f} ریال",f"بروزرسانی: {last}"])
+    lines.extend([f"نرخ بازار USDT/IRR: {((fx or {}).get('override') if fx and fx.get('override') is not None else (fx or {}).get('price') or 0):,.0f} ریال",f"منبع: {(source or {}).get('value','آخرین نرخ ذخیره‌شده')} + نرخ TON از Fragment",f"بروزرسانی: {last}"])
     from bot.services.emoji import premium_prefix
     icon=await db.fetchone("SELECT value FROM settings WHERE key='premium_emoji_id'")
     text,entities=premium_prefix("\n".join(lines),icon['value'] if icon else None)

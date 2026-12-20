@@ -34,12 +34,12 @@ async def panel_actions(c,db,config,state):
             await c.message.answer(f"#{r['id']} | {r['kind']} | {r['item']} | کاربر {r['user_id']}\nمبلغ: {r['total']:,.0f} ریال",reply_markup=admin_order(r['id']))
     elif action=='prices' or action=='products':
         rows=await db.fetchall("SELECT * FROM prices ORDER BY CASE WHEN symbol='USD_IRR' THEN 0 ELSE 1 END,symbol")
-        await c.message.answer('قیمت‌ها بر حسب ریال. TON/TRX از بازار نوبیتکس؛ Stars و Premium از صفحه رسمی Fragment (مقدار TON):',reply_markup=product_list(rows))
+        await c.message.answer('قیمت‌ها بر حسب ریال. TON/TRX و USDT از API عمومی تبدیل؛ Stars و Premium از Fragment × نرخ TON:',reply_markup=product_list(rows))
     elif action=='item':
         symbol=parts[2]; p=await db.price(symbol)
         if not p: return await c.answer('محصول یافت نشد',show_alert=True)
         override='خودکار/API' if p['override'] is None else f"دستی: {p['override']:,.0f} ریال"
-        if symbol=='USD_IRR': base='\nمنبع نرخ: بازار USDT/IRR صرافی نوبیتکس (API عمومی)'
+        if symbol=='USD_IRR': base='\nمنبع نرخ: تبدیل (IRT×۱۰)؛ در خطا، آخرین نرخ یا نوبیتکس'
         elif symbol in ('STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M'): base=f"\nمبنای قیمت Fragment: {p['base_ton']:,.6g} TON برای هر واحد"
         else: base=f"\nمبنای نرخ: بازار ریالی نوبیتکس | معادل تقریبی ${p['base_usd']:,.6g}"
         await c.message.answer(f"{symbol}\nقیمت جاری: {p['price']:,.0f} ریال{base}\nOverride: {override}\nآخرین بروزرسانی: {p['updated_at']}\nسود: {p['markup']}٪ | کارمزد: {p['fee']}٪",reply_markup=product_actions(symbol,p))
