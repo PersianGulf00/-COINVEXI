@@ -19,7 +19,8 @@ def product_list(items):
     rows=[]
     for p in items:
         state="🟢" if p['buy_enabled'] else "🔴"
-        rows.append([B(text=f"{state} {p['symbol']} | نرخ: {p['price']:,.0f} ریال",callback_data=f"ap:item:{p['symbol']}")])
+        name='نرخ بازار USDT/IRR' if p['symbol']=='USD_IRR' else p['symbol']
+        rows.append([B(text=f"{state} {name} | {p['price']:,.0f} ریال",callback_data=f"ap:item:{p['symbol']}")])
     rows.append([B(text="⬅️ منوی اصلی",callback_data="ap:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 def product_actions(symbol,p):

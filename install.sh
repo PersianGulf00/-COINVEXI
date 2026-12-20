@@ -21,11 +21,16 @@ if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then
 fi
 if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "دانلود پروژه کامل نشد؛ پوشه پروژه معتبر نیست." >&2; exit 1; fi
 
-read -rp "Telegram Bot Token: " BOT_TOKEN </dev/tty
+# Preserve existing credentials on upgrades: no token/admin re-entry after first install.
+read_env_value() { sed -n "s/^$1=//p" "$INSTALL_DIR/.env" 2>/dev/null | head -n 1; }
+BOT_TOKEN="${BOT_TOKEN:-$(read_env_value BOT_TOKEN)}"
+ADMIN_IDS="${ADMIN_IDS:-$(read_env_value ADMIN_IDS)}"
+SUPPORT_USERNAME="${SUPPORT_USERNAME:-$(read_env_value SUPPORT_USERNAME)}"
+if [[ -z "$BOT_TOKEN" ]]; then read -rp "Telegram Bot Token: " BOT_TOKEN </dev/tty; fi
 [[ -n "$BOT_TOKEN" ]] || { echo "توکن خالی است." >&2; exit 1; }
-read -rp "شناسه عددی ادمین‌ها (با کاما جدا): " ADMIN_IDS </dev/tty
+if [[ -z "$ADMIN_IDS" ]]; then read -rp "شناسه عددی ادمین‌ها (با کاما جدا): " ADMIN_IDS </dev/tty; fi
 [[ "$ADMIN_IDS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "ADMIN_IDS نامعتبر است." >&2; exit 1; }
-read -rp "نام کاربری پشتیبانی (اختیاری، مانند @support): " SUPPORT_USERNAME </dev/tty
+if [[ -z "$SUPPORT_USERNAME" ]]; then read -rp "نام کاربری پشتیبانی (اختیاری، مانند @support): " SUPPORT_USERNAME </dev/tty || true; fi
 
 apt-get update
 apt-get install -y "$PYTHON_BIN" python3-venv python3-pip ca-certificates

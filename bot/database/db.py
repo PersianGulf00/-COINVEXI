@@ -8,7 +8,7 @@ SCHEMA = """
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS transactions(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, amount REAL NOT NULL, balance_after REAL NOT NULL, reference TEXT, reason TEXT, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS prices(symbol TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, markup REAL NOT NULL DEFAULT 10, fee REAL NOT NULL DEFAULT 5, override REAL, buy_enabled INTEGER NOT NULL DEFAULT 1, sell_enabled INTEGER NOT NULL DEFAULT 1, base_usd REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS prices(symbol TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, markup REAL NOT NULL DEFAULT 10, fee REAL NOT NULL DEFAULT 5, override REAL, buy_enabled INTEGER NOT NULL DEFAULT 1, sell_enabled INTEGER NOT NULL DEFAULT 1, base_usd REAL NOT NULL DEFAULT 0, base_ton REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, item TEXT NOT NULL, quantity REAL NOT NULL, unit_price REAL NOT NULL, total REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending', payment_method TEXT, details TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, admin_id INTEGER, reject_reason TEXT);
 CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ticket_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL REFERENCES tickets(id), sender_id INTEGER NOT NULL, body TEXT, file_id TEXT, file_type TEXT, created_at TEXT NOT NULL);
@@ -27,9 +27,17 @@ class Database:
             if "base_usd" not in columns:
                 await db.execute("ALTER TABLE prices ADD COLUMN base_usd REAL NOT NULL DEFAULT 0")
                 await db.execute("UPDATE prices SET base_usd=price WHERE symbol!='USD_IRR'")
-            seed=(("TON",0.0),("TRX",0.0),("STARS",0.02),("PREMIUM_3M",12.0),("PREMIUM_6M",20.0),("PREMIUM_12M",36.0),("USD_IRR",0.0))
-            for symbol, price in seed:
-                await db.execute("INSERT OR IGNORE INTO prices(symbol,price,base_usd,updated_at) VALUES(?,?,?,?)",(symbol,price,price,now()))
+            if "base_ton" not in columns:
+                await db.execute("ALTER TABLE prices ADD COLUMN base_ton REAL NOT NULL DEFAULT 0")
+            seed=(("TON",0.0,0.0),("TRX",0.0,0.0),("STARS",0.02,0.019964),("PREMIUM_3M",12.0,15.95),("PREMIUM_6M",15.99,21.28),("PREMIUM_12M",28.99,38.58),("USD_IRR",0.0,0.0))
+            for symbol, price, ton in seed:
+                await db.execute("INSERT OR IGNORE INTO prices(symbol,price,base_usd,base_ton,updated_at) VALUES(?,?,?,?,?)",(symbol,price,price,ton,now()))
+            # Correct the old erroneous built-in USD estimates once, without overwriting admin overrides.
+            migrated=await (await db.execute("SELECT value FROM settings WHERE key='fragment_ton_seed_v1'")).fetchone()
+            if not migrated:
+                for symbol,usd,ton in (("STARS",0.015,0.019964),("PREMIUM_3M",11.99,15.95),("PREMIUM_6M",15.99,21.28),("PREMIUM_12M",28.99,38.58)):
+                    await db.execute("UPDATE prices SET base_usd=?,base_ton=? WHERE symbol=?",(usd,ton,symbol))
+                await db.execute("INSERT INTO settings(key,value) VALUES('fragment_ton_seed_v1','1')")
             await db.commit()
     async def execute(self, sql, params=()):
         async with aiosqlite.connect(self.path) as db:
