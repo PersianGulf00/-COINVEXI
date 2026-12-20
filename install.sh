@@ -22,11 +22,11 @@ if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then
 fi
 if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "اسکریپت را از پوشه اصلی پروژه اجرا کنید." >&2; exit 1; fi
 
-read -rp "Telegram Bot Token: " BOT_TOKEN
+read -rp "Telegram Bot Token: " BOT_TOKEN </dev/tty
 [[ -n "$BOT_TOKEN" ]] || { echo "توکن خالی است." >&2; exit 1; }
-read -rp "شناسه عددی ادمین‌ها (با کاما جدا): " ADMIN_IDS
+read -rp "شناسه عددی ادمین‌ها (با کاما جدا): " ADMIN_IDS </dev/tty
 [[ "$ADMIN_IDS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "ADMIN_IDS نامعتبر است." >&2; exit 1; }
-read -rp "نام کاربری پشتیبانی (اختیاری، مانند @support): " SUPPORT_USERNAME
+read -rp "نام کاربری پشتیبانی (اختیاری، مانند @support): " SUPPORT_USERNAME </dev/tty
 
 apt-get update
 apt-get install -y "$PYTHON_BIN" python3-venv python3-pip ca-certificates
