@@ -19,6 +19,12 @@ DEFAULTS={
  'nft':'مارکت NFT ⠿',
  'sell_ton':'فروش تون به ما + تسویه آنی کارتی 🔥',
 }
+DEFAULT_COLORS={
+ 'services':'danger','mediator':'success','number':'success','ton_gram':'primary',
+ 'premium':'danger','stars':'danger','star_gift':'success','star_action':'success',
+ 'account':'primary','support':'danger','wallet':'danger','points':'success',
+ 'miniapp':'primary','nft':'primary','sell_ton':'danger',
+}
 LAYOUT=(
  ('services',),
  ('mediator','number'),

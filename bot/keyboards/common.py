@@ -1,5 +1,5 @@
 from aiogram.types import ReplyKeyboardMarkup,KeyboardButton,InlineKeyboardMarkup,InlineKeyboardButton
-from bot.filters.menu import DEFAULTS,LAYOUT
+from bot.filters.menu import DEFAULTS,DEFAULT_COLORS,LAYOUT
 
 async def menu(db):
     rows=[]
@@ -9,7 +9,11 @@ async def menu(db):
             visible=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_visible',))
             if visible and visible['value']=='0': continue
             item=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_label',))
-            row.append(KeyboardButton(text=item['value'] if item and item['value'] else DEFAULTS[key]))
+            color=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_color',))
+            emoji=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_emoji',))
+            style=(color['value'] if color else DEFAULT_COLORS.get(key))
+            if style=='default': style=None
+            row.append(KeyboardButton(text=item['value'] if item and item['value'] else DEFAULTS[key],style=style,icon_custom_emoji_id=emoji['value'] if emoji else None))
         if row: rows.append(row)
     return ReplyKeyboardMarkup(keyboard=rows,resize_keyboard=True,is_persistent=True)
 def products(): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⭐ استارز",callback_data="buy:STARS"),InlineKeyboardButton(text="💎 پرمیوم",callback_data="premium")],[InlineKeyboardButton(text="🪙 خرید TON",callback_data="buy:TON"),InlineKeyboardButton(text="🪙 خرید TRX",callback_data="buy:TRX")]])

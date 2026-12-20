@@ -33,15 +33,22 @@ def product_actions(symbol,p):
     ])
 def menu_editor(items):
     rows=[]
-    for key,label,visible in items:
+    color_names={'primary':'🔵 آبی','success':'🟢 سبز','danger':'🔴 قرمز',None:'⚪ پیش‌فرض'}
+    for key,label,visible,color in items:
         mark='✅ نمایش' if visible else '🚫 مخفی'
-        rows.append([B(text=f"{mark} | {label}",callback_data=f"ap:menubtn:{key}")])
+        rows.append([B(text=f"{mark} | {color_names.get(color,'⚪')} | {label}",callback_data=f"ap:menubtn:{key}")])
     rows.append([B(text='⬅️ تنظیمات',callback_data='ap:settings')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
-def menu_button_actions(key,label,visible):
+def menu_button_actions(key,label,visible,color,has_emoji):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [B(text='✏️ تغییر عنوان',callback_data=f'ap:menulabel:{key}')],
+        [B(text='✏️ تغییر عنوان',callback_data=f'ap:menulabel:{key}'),B(text='🎨 تغییر رنگ',callback_data=f'ap:menucolor:{key}')],
+        [B(text='🌟 تنظیم ایموجی Premium' if not has_emoji else '🌟 تغییر ایموجی Premium',callback_data=f'ap:menuemoji:{key}')],
         [B(text='🙈 مخفی‌کردن' if visible else '👁 نمایش‌دادن',callback_data=f'ap:menutoggle:{key}')],
         [B(text='⬅️ فهرست دکمه‌ها',callback_data='ap:menu')],
     ])
+def menu_colors(key,current):
+    labels={'primary':'🔵 آبی','success':'🟢 سبز','danger':'🔴 قرمز','default':'⚪ پیش‌فرض'}
+    vals=('primary','success','danger','default')
+    buttons=[B(text=('☑️ ' if (current or 'default')==v else '')+labels[v],callback_data=f'ap:colorset:{key}:{v}') for v in vals]
+    return InlineKeyboardMarkup(inline_keyboard=[[buttons[0],buttons[1]],[buttons[2],buttons[3]],[B(text='⬅️ برگشت',callback_data=f'ap:menubtn:{key}')]])
 def input_cancel(): return InlineKeyboardMarkup(inline_keyboard=[[B(text="لغو",callback_data="ap:cancel")]])

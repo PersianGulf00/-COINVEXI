@@ -2,8 +2,8 @@ import logging
 from aiogram import Router,F
 from aiogram.types import Message
 from bot.database.db import now
-from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel,menu_editor,menu_button_actions
-from bot.filters.menu import DEFAULTS
+from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel,menu_editor,menu_button_actions,menu_colors
+from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
 from bot.keyboards.common import menu as make_reply_menu
 from bot.states import Flow
 from bot.services.emoji import premium_prefix
@@ -61,18 +61,37 @@ async def panel_actions(c,db,config,state):
         for key,default in DEFAULTS.items():
             label=await setting(db,f'menu_{key}_label',default)
             visible=(await setting(db,f'menu_{key}_visible','1'))!='0'
-            items.append((key,label,visible))
-        await c.message.answer('دکمه‌های پایین ربات را ویرایش کن.\nنکته: تلگرام اجازه تغییر رنگ پس‌زمینه دکمه‌های Reply Keyboard را نمی‌دهد؛ رنگ را برنامه تلگرام کاربر تعیین می‌کند. ایموجی سفارشی Premium هم داخل متن دکمه پشتیبانی نمی‌شود، اما ایموجی معمولی Unicode قابل استفاده است.',reply_markup=menu_editor(items))
+            color=await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key])
+            items.append((key,label,visible,color if color!='default' else None))
+        await c.message.answer('دکمه‌های پایین ربات را ویرایش کن. رنگ‌های آبی، سبز و قرمز و آیکن Custom Emoji در Bot API جدید پشتیبانی می‌شوند؛ نمایش رنگ/آیکن به نسخه‌ی تلگرام کاربر بستگی دارد. ایموجی سفارشی برای آیکن باید طبق محدودیت تلگرام برای ربات مجاز باشد.',reply_markup=menu_editor(items))
     elif action=='menubtn':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
         label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); visible=(await setting(db,f'menu_{key}_visible','1'))!='0'
-        await c.message.answer(f"دکمه: {label}\nوضعیت: {'نمایش' if visible else 'مخفی'}",reply_markup=menu_button_actions(key,label,visible))
+        color=await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key]); emoji=await setting(db,f'menu_{key}_emoji','')
+        await c.message.answer(f"دکمه: {label}\nوضعیت: {'نمایش' if visible else 'مخفی'}\nرنگ: {color}\nآیکن ایموجی سفارشی: {'ثبت‌شده' if emoji else 'ندارد'}",reply_markup=menu_button_actions(key,label,visible,color,bool(emoji)))
     elif action=='menulabel':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
         await state.set_state(Flow.admin_input); await state.update_data(panel_action='menulabel',menu_key=key)
         await c.message.answer('عنوان جدید دکمه را بفرست (ایموجی معمولی مجاز است):',reply_markup=input_cancel())
+    elif action=='menucolor':
+        key=parts[2]
+        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
+        color=await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key])
+        await c.message.answer('رنگ پس‌زمینه‌ی دکمه را انتخاب کن:',reply_markup=menu_colors(key,color))
+    elif action=='colorset':
+        key,color=parts[2],parts[3]
+        if key not in DEFAULTS or color not in ('primary','success','danger','default'): return await c.answer('انتخاب نامعتبر است',show_alert=True)
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_color',color))
+        await c.message.answer('رنگ ذخیره شد؛ کیبورد حساب شما بروزرسانی شد. برای کاربران دیگر /start بفرستید.',reply_markup=await make_reply_menu(db))
+        label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); visible=(await setting(db,f'menu_{key}_visible','1'))!='0'; emoji=await setting(db,f'menu_{key}_emoji','')
+        await c.message.answer('تنظیم همین دکمه:',reply_markup=menu_button_actions(key,label,visible,color,bool(emoji)))
+    elif action=='menuemoji':
+        key=parts[2]
+        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
+        await state.set_state(Flow.admin_emoji); await state.update_data(panel_action='menuemoji',menu_key=key)
+        await c.message.answer('یک پیام دارای Custom Emoji تلگرام بفرست یا فوروارد کن تا آیکن این دکمه شود. شرط مالکیت Premium تلگرام ممکن است اعمال شود.',reply_markup=input_cancel())
     elif action=='menutoggle':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
@@ -121,6 +140,14 @@ async def save_emoji(m,state,db,config):
     entities=(m.entities or [])+(m.caption_entities or [])
     custom=next((e.custom_emoji_id for e in entities if e.type=='custom_emoji'),None)
     if not custom: return await m.answer('در پیام ارسالی ایموجی سفارشی پیدا نشد. باید custom emoji تلگرام باشد، نه ایموجی استاندارد.')
+    data=await state.get_data()
+    if data.get('panel_action')=='menuemoji':
+        key=data.get('menu_key')
+        if key not in DEFAULTS: await state.clear(); return await m.answer('دکمه موردنظر نامعتبر است.')
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_emoji',custom))
+        await state.clear()
+        await m.answer('آیکن سفارشی ذخیره شد؛ کیبورد شما به‌روز شد. دیگر کاربران /start بزنند.',reply_markup=await make_reply_menu(db))
+        return
     await db.execute("INSERT INTO settings(key,value) VALUES('premium_emoji_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(custom,))
     await state.clear(); await m.answer('ایموجی Premium ذخیره و در پیام‌های پنل/خوش‌آمدگویی استفاده می‌شود.',reply_markup=admin_home())
 
@@ -148,7 +175,9 @@ async def admin_input(m,state,db,config):
         await state.clear()
         await m.answer('عنوان ذخیره شد؛ کیبورد روی حساب شما بروزرسانی شد. کاربران دیگر پس از /start عنوان جدید را می‌بینند.',reply_markup=await make_reply_menu(db))
         items=[]
-        for k,default in DEFAULTS.items(): items.append((k,await setting(db,f'menu_{k}_label',default),(await setting(db,f'menu_{k}_visible','1'))!='0'))
+        for k,default in DEFAULTS.items():
+            color=await setting(db,f'menu_{k}_color',DEFAULT_COLORS[k])
+            items.append((k,await setting(db,f'menu_{k}_label',default),(await setting(db,f'menu_{k}_visible','1'))!='0',color if color!='default' else None))
         await m.answer('ویرایش دکمه‌های منو:',reply_markup=menu_editor(items))
     elif action=='setting':
         key=data['setting_key']
