@@ -1,12 +1,11 @@
 import logging
 from aiogram import Router,F
-from aiogram.types import Message
 from bot.database.db import now
 from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel,menu_editor,menu_button_actions,menu_colors
 from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
 from bot.services.menu import send_menu
 from bot.states import Flow
-from bot.services.emoji import premium_prefix,strip_custom_emoji_fallback
+from bot.services.emoji import strip_custom_emoji_fallback
 
 log=logging.getLogger(__name__); router=Router()
 def is_admin(uid,cfg): return uid in cfg.admin_ids
@@ -14,10 +13,8 @@ async def setting(db,key,default=''):
     row=await db.fetchone('SELECT value FROM settings WHERE key=?',(key,)); return row['value'] if row else default
 async def show_home(m,db):
     stats=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets")
-    icon=await setting(db,'premium_emoji_id')
     text=f"پنل مدیریت COINVEXISHOP\n\n👥 کاربران: {stats['users']}\n📦 سفارش‌های منتظر: {stats['pending']}\n🎫 تیکت‌های باز: {stats['tickets']}\n\nیکی از بخش‌ها را انتخاب کنید:"
-    text,entities=premium_prefix(text,icon)
-    await m.answer(text,entities=entities,reply_markup=admin_home())
+    await m.answer(text,reply_markup=admin_home())
 @router.callback_query(F.data.startswith('ap:'))
 async def panel_actions(c,db,config,state):
     if not is_admin(c.from_user.id,config): return await c.answer('دسترسی ندارید',show_alert=True)
@@ -87,11 +84,6 @@ async def panel_actions(c,db,config,state):
         await send_menu(c.message,'رنگ ذخیره شد؛ کیبورد حساب شما بروزرسانی شد. برای کاربران دیگر /start بزنند.',db)
         label=await setting(db,f'menu_{key}_label',DEFAULTS[key]); visible=(await setting(db,f'menu_{key}_visible','1'))!='0'; emoji=await setting(db,f'menu_{key}_emoji','')
         await c.message.answer('تنظیم همین دکمه:',reply_markup=menu_button_actions(key,label,visible,color))
-    elif action=='menuemoji':
-        key=parts[2]
-        if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
-        await state.set_state(Flow.admin_emoji); await state.update_data(panel_action='menuemoji',menu_key=key)
-        await c.message.answer('یک پیام دارای Custom Emoji تلگرام بفرست یا فوروارد کن تا آیکن این دکمه شود. شرط مالکیت Premium تلگرام ممکن است اعمال شود.',reply_markup=input_cancel())
     elif action=='menutoggle':
         key=parts[2]
         if key not in DEFAULTS: return await c.answer('دکمه نامعتبر است',show_alert=True)
@@ -120,8 +112,10 @@ async def panel_actions(c,db,config,state):
         msgs=await db.fetchall('SELECT sender_id,body,created_at FROM ticket_messages WHERE ticket_id=? ORDER BY id',(tid,))
         history='\n'.join(f"{'ادمین' if x['sender_id'] in config.admin_ids else 'کاربر'}: {x['body'] or 'فایل'}" for x in msgs)
         await c.message.answer(f"تیکت #{tid} | {t['status']}\n{history}\n\nپاسخ: /reply {tid} متن\nبستن: /close {tid}",reply_markup=back('tickets'))
-    elif action=='emoji':
-        await state.set_state(Flow.admin_emoji); await c.message.answer('یک پیام حاوی ایموجی سفارشی (Premium Custom Emoji) را بفرست یا فوروارد کن. شناسه ایموجی ذخیره می‌شود.',reply_markup=input_cancel())
+    elif action=='emoji_help':
+        from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='انتخاب دکمه و ویرایش عنوان',callback_data='ap:menu')],[InlineKeyboardButton(text='بازگشت',callback_data='ap:settings')]])
+        await c.message.answer('برای استفاده از ایموجی متحرک، وارد «دکمه‌های منوی پایین» شو، دکمه را انتخاب کن و «عنوان + ایموجی متحرک» را بزن. متن و خود Custom Emoji را در یک پیام بفرست؛ ربات entity ایموجی را خودکار استخراج می‌کند و آیکن اصلی را روی دکمه می‌گذارد. نیازی به شناسه یا آپلود جداگانه نیست.',reply_markup=kb)
     elif action=='userdelta':
         uid=int(parts[2]); direction=parts[3]
         await state.set_state(Flow.admin_input); await state.update_data(panel_action='user_delta',user_id=uid,direction=direction)
@@ -133,23 +127,6 @@ async def panel_actions(c,db,config,state):
     elif action=='cancel':
         await state.clear(); await c.message.answer('لغو شد.',reply_markup=admin_home())
     await c.answer()
-
-@router.message(Flow.admin_emoji, lambda m: not (m.text or "").startswith("/"))
-async def save_emoji(m,state,db,config):
-    if not is_admin(m.from_user.id,config): return
-    entities=(m.entities or [])+(m.caption_entities or [])
-    custom=next((e.custom_emoji_id for e in entities if e.type=='custom_emoji'),None)
-    if not custom: return await m.answer('در پیام ارسالی ایموجی سفارشی پیدا نشد. باید custom emoji تلگرام باشد، نه ایموجی استاندارد.')
-    data=await state.get_data()
-    if data.get('panel_action')=='menuemoji':
-        key=data.get('menu_key')
-        if key not in DEFAULTS: await state.clear(); return await m.answer('دکمه موردنظر نامعتبر است.')
-        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{key}_emoji',custom))
-        await state.clear()
-        await send_menu(m,'آیکن سفارشی ذخیره شد؛ کیبورد شما به‌روز شد. دیگر کاربران /start بزنند.',db)
-        return
-    await db.execute("INSERT INTO settings(key,value) VALUES('premium_emoji_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(custom,))
-    await state.clear(); await m.answer('ایموجی Premium ذخیره و در پیام‌های پنل/خوش‌آمدگویی استفاده می‌شود.',reply_markup=admin_home())
 
 @router.message(Flow.admin_input, lambda m: not (m.text or "").startswith("/"))
 async def admin_input(m,state,db,config):

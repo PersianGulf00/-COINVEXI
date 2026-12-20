@@ -13,11 +13,8 @@ async def start(m,db,state):
     await state.clear(); await db.register_user(m.from_user)
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
     welcome=setting['value'] if setting else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است."
-    icon=await db.fetchone("SELECT value FROM settings WHERE key='premium_emoji_id'")
-    from bot.services.emoji import premium_prefix
-    welcome,entities=premium_prefix(welcome,icon['value'] if icon else None)
     try:
-        await m.answer(welcome,entities=entities,reply_markup=await menu(db))
+        await m.answer(welcome,reply_markup=await menu(db))
     except TelegramBadRequest:
         logging.getLogger(__name__).exception('Premium emoji rejected by Telegram; retrying with plain keyboard/text')
         await m.answer(welcome,reply_markup=await menu(db,include_custom_emoji=False))
@@ -77,10 +74,7 @@ async def live_prices(m,db):
     fx=await db.price('USD_IRR'); source=await db.fetchone("SELECT value FROM settings WHERE key='live_price_source'")
     last=max((p['updated_at'] for p in rows),default='—')
     lines.extend([f"نرخ بازار USDT/IRR: {((fx or {}).get('override') if fx and fx.get('override') is not None else (fx or {}).get('price') or 0):,.0f} ریال",f"منبع: {(source or {}).get('value','آخرین نرخ ذخیره‌شده')} + قیمت TON از Fragment",f"بروزرسانی: {last}"])
-    icon=await db.fetchone("SELECT value FROM settings WHERE key='premium_emoji_id'")
-    from bot.services.emoji import premium_prefix
-    text,entities=premium_prefix("\n".join(lines),icon['value'] if icon else None)
-    await m.answer(text,entities=entities)
+    await m.answer("\n".join(lines))
 
 @router.message(Command('help'))
 async def help_(m,db):
