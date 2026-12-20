@@ -1,12 +1,14 @@
 from aiogram import Router,F
 from aiogram.filters import Command,CommandStart
-from bot.keyboards.common import menu,products
+from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+from bot.keyboards.common import menu,products,premium as premium_keyboard,wallet as wallet_keyboard,ticket
 from bot.filters.menu import MenuButton
+from bot.states import Flow
 router=Router()
+
 @router.message(CommandStart())
 async def start(m,db,state):
-    await state.clear()
-    await db.register_user(m.from_user)
+    await state.clear(); await db.register_user(m.from_user)
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
     welcome=setting['value'] if setting else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است."
     icon=await db.fetchone("SELECT value FROM settings WHERE key='premium_emoji_id'")
@@ -17,29 +19,64 @@ async def start(m,db,state):
 @router.message(Command('cancel'))
 async def cancel_flow(m,state,db):
     await state.clear()
-    await m.answer('فرآیند لغو شد. برای شروع دوباره /start را بزنید.',reply_markup=await menu(db))
-@router.message(MenuButton("buy"))
-async def buy(m): await m.answer("محصول مورد نظر را انتخاب کنید:",reply_markup=products())
-@router.message(MenuButton("prices"))
+    await m.answer('فرآیند لغو شد.',reply_markup=await menu(db))
+
+@router.message(MenuButton('services'))
+async def services(m): await m.answer('خدمات مجازی؛ نوع سفارش را انتخاب کنید:',reply_markup=products())
+
+@router.message(MenuButton('ton_gram'))
+async def ton_gram(m,db):
+    p=await db.price('TON'); base=float((p or {}).get('override') if p and p.get('override') is not None else (p or {}).get('price') or 0)
+    sell=base*(1+float((p or {}).get('markup') or 0)/100)
+    await m.answer(f"نرخ TON/GRAM در ربات: {sell:,.0f} ریال. قیمت از بازار تبدیل دریافت می‌شود و مبلغ سفارش هنگام ثبت ثابت خواهد شد.",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='خرید TON',callback_data='buy:TON')],[InlineKeyboardButton(text='قیمت‌های همه خدمات',callback_data='prices')]]))
+
+@router.message(MenuButton('premium'))
+async def premium(m): await m.answer('مدت اشتراک پرمیوم را انتخاب کنید:',reply_markup=premium_keyboard())
+
+@router.message(MenuButton('stars'))
+async def stars(m): await m.answer('برای خرید استارز مقدار را انتخاب کنید:',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='ثبت سفارش استارز',callback_data='buy:STARS')]]))
+
+@router.message(MenuButton('account'))
+async def account(m,db):
+    user=await db.fetchone('SELECT balance,blocked FROM users WHERE id=?',(m.from_user.id,))
+    if not user: return await m.answer('برای ساخت حساب /start را بزنید.')
+    await m.answer(f"حساب کاربری\nشناسه: {m.from_user.id}\nموجودی: {user['balance']:,.0f} ریال\nوضعیت: {'مسدود' if user['blocked'] else 'فعال'}",reply_markup=wallet_keyboard())
+
+@router.message(MenuButton('mediator'))
+async def mediator(m):
+    await m.answer('درخواست واسطه به‌صورت خودکار اجرا نمی‌شود؛ جزئیات را در تیکت برای پشتیبانی بفرستید.',reply_markup=ticket())
+
+@router.message(MenuButton('sell_ton'))
+async def sell_ton(m):
+    await m.answer('ارزی که می‌خواهید به ربات بفروشید انتخاب کنید:',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='TON / GRAM',callback_data='sell:TON'),InlineKeyboardButton(text='TRX',callback_data='sell:TRX')]]))
+
+@router.message(MenuButton('number'))
+@router.message(MenuButton('star_gift'))
+@router.message(MenuButton('star_action'))
+@router.message(MenuButton('points'))
+@router.message(MenuButton('miniapp'))
+@router.message(MenuButton('nft'))
+async def manual_service(m):
+    await m.answer('این خدمت در نسخه فعلی تحویل خودکار ندارد. برای ثبت درخواست دستی، تیکت پشتیبانی باز کنید.',reply_markup=ticket())
+
+@router.message(Command('prices'))
 async def live_prices(m,db):
     rows=await db.fetchall("SELECT * FROM prices WHERE symbol!='USD_IRR' ORDER BY symbol")
-    names={"TON":"TON","TRX":"TRX","STARS":"استارز / عدد","PREMIUM_3M":"پرمیوم ۳ ماهه","PREMIUM_6M":"پرمیوم ۶ ماهه","PREMIUM_12M":"پرمیوم ۱۲ ماهه"}
+    names={"TON":"TON / GRAM","TRX":"TRX","STARS":"استارز / عدد","PREMIUM_3M":"پرمیوم ۳ ماهه","PREMIUM_6M":"پرمیوم ۶ ماهه","PREMIUM_12M":"پرمیوم ۱۲ ماهه"}
     lines=["📈 قیمت‌های فعلی (ریال):"]
     for p in rows:
-        base=float(p['override'] if p['override'] is not None else p['price'])
-        sell=base*(1+float(p['markup'])/100)
-        lines.append(f"{names.get(p['symbol'],p['symbol'])}: {sell:,.0f} ریال"+(" | فروش ارز به ما: "+f"{base*(1-float(p['fee'])/100):,.0f} ریال" if p['symbol'] in ('TON','TRX') else ''))
-    fx=await db.price('USD_IRR')
-    source=await db.fetchone("SELECT value FROM settings WHERE key='live_price_source'")
+        base=float(p['override'] if p['override'] is not None else p['price']); sell=base*(1+float(p['markup'])/100)
+        lines.append(f"{names.get(p['symbol'],p['symbol'])}: {sell:,.0f} ریال"+(" | فروش ارز به ما پس از کارمزد: "+f"{base*(1-float(p['fee'])/100):,.0f} ریال" if p['symbol'] in ('TON','TRX') else ''))
+    fx=await db.price('USD_IRR'); source=await db.fetchone("SELECT value FROM settings WHERE key='live_price_source'")
     last=max((p['updated_at'] for p in rows),default='—')
-    lines.extend([f"نرخ بازار USDT/IRR: {((fx or {}).get('override') if fx and fx.get('override') is not None else (fx or {}).get('price') or 0):,.0f} ریال",f"منبع: {(source or {}).get('value','آخرین نرخ ذخیره‌شده')} + نرخ TON از Fragment",f"بروزرسانی: {last}"])
-    from bot.services.emoji import premium_prefix
+    lines.extend([f"نرخ بازار USDT/IRR: {((fx or {}).get('override') if fx and fx.get('override') is not None else (fx or {}).get('price') or 0):,.0f} ریال",f"منبع: {(source or {}).get('value','آخرین نرخ ذخیره‌شده')} + قیمت TON از Fragment",f"بروزرسانی: {last}"])
     icon=await db.fetchone("SELECT value FROM settings WHERE key='premium_emoji_id'")
+    from bot.services.emoji import premium_prefix
     text,entities=premium_prefix("\n".join(lines),icon['value'] if icon else None)
     await m.answer(text,entities=entities)
 
-@router.message(MenuButton("help"))
+@router.message(Command('help'))
 async def help_(m,db):
     rules=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
-    text=rules['value'] if rules else "قیمت‌ها ممکن است تغییر کنند؛ مبلغ سفارش در زمان ثبت ثابت می‌ماند. هیچ پرداخت یا تحویلی خودکار روی بلاکچین انجام نمی‌شود."
+    text=rules['value'] if rules else "مبلغ سفارش هنگام ثبت ثابت می‌شود. سفارش‌ها و تحویل‌ها دستی و پس از بررسی ادمین انجام می‌شوند؛ پرداخت یا تحویل خودکار بلاکچینی نداریم."
     await m.answer(text)

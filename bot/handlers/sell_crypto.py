@@ -1,10 +1,7 @@
 from aiogram import Router,F
 from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
 from bot.states import Flow
-from bot.filters.menu import MenuButton
 router=Router()
-@router.message(MenuButton("sell"))
-async def begin(m): await m.answer("انتخاب ارز:",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="TON",callback_data="sell:TON"),InlineKeyboardButton(text="TRX",callback_data="sell:TRX")]]))
 @router.callback_query(F.data.startswith("sell:"))
 async def choose(c,state,db):
     symbol=c.data.split(":")[1]; p=await db.price(symbol)
