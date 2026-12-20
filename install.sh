@@ -17,10 +17,9 @@ if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then
   TMP_SOURCE="$(mktemp -d)"
   trap 'rm -rf "$TMP_SOURCE"' EXIT
   git clone --depth 1 --branch "$SOURCE_REF" "$SOURCE_REPO" "$TMP_SOURCE/project"
-  bash "$TMP_SOURCE/project/install.sh"
-  exit $?
+  cd "$TMP_SOURCE/project"
 fi
-if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "اسکریپت را از پوشه اصلی پروژه اجرا کنید." >&2; exit 1; fi
+if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "دانلود پروژه کامل نشد؛ پوشه پروژه معتبر نیست." >&2; exit 1; fi
 
 read -rp "Telegram Bot Token: " BOT_TOKEN </dev/tty
 [[ -n "$BOT_TOKEN" ]] || { echo "توکن خالی است." >&2; exit 1; }
