@@ -1,0 +1,105 @@
+"""Owner web console. Bind behind an HTTPS reverse proxy; never expose its port publicly without TLS/firewall."""
+import asyncio, hashlib, hmac, json, os, secrets, time
+from aiohttp import web
+from bot.database import Database
+from bot.filters.menu import DEFAULTS, DEFAULT_COLORS
+from bot.services.menu_layout import get_layout, save_layout
+
+ROOT=os.path.join(os.path.dirname(__file__),'web')
+COOKIE='coinvexi_owner'
+
+def create_app(db, cfg):
+    password=os.getenv('WEB_ADMIN_PASSWORD','').strip()
+    secret=os.getenv('WEB_ADMIN_SECRET','').strip()
+    if not password or len(password)<14: raise RuntimeError('WEB_ADMIN_PASSWORD باید حداقل ۱۴ نویسه و در .env تنظیم شود')
+    if len(secret)<32: raise RuntimeError('WEB_ADMIN_SECRET باید رشته‌ای تصادفی با حداقل ۳۲ نویسه باشد')
+    secure=os.getenv('WEB_COOKIE_SECURE','1')=='1'
+    def token():
+        body=f'{int(time.time())}:{secrets.token_urlsafe(24)}'
+        sig=hmac.new(secret.encode(),body.encode(),hashlib.sha256).hexdigest()
+        return body+'.'+sig
+    def valid(request):
+        raw=request.cookies.get(COOKIE,''); body,sep,sig=raw.rpartition('.')
+        if not sep or not hmac.compare_digest(sig,hmac.new(secret.encode(),body.encode(),hashlib.sha256).hexdigest()): return False
+        try: return int(time.time())-int(body.split(':',1)[0])<8*3600
+        except (ValueError,IndexError): return False
+    @web.middleware
+    async def auth(request,handler):
+        if request.path in ('/api/login','/api/health') or request.path.startswith('/assets/') or request.path=='/':
+            if request.path=='/' and not valid(request): return web.FileResponse(os.path.join(ROOT,'login.html'))
+            if request.path=='/' and valid(request): return web.FileResponse(os.path.join(ROOT,'index.html'))
+            return await handler(request)
+        if not valid(request): return web.json_response({'error':'اجازه دسترسی ندارید'},status=401)
+        if request.method in ('POST','PUT','PATCH','DELETE') and request.headers.get('X-Requested-With')!='XMLHttpRequest': return web.json_response({'error':'درخواست نامعتبر'},status=403)
+        return await handler(request)
+    app=web.Application(middlewares=[auth],client_max_size=256*1024)
+    async def login(req):
+        try: data=await req.json()
+        except Exception: return web.json_response({'error':'فرمت درخواست نامعتبر است'},status=400)
+        supplied=str(data.get('password',''))[:256]
+        if not hmac.compare_digest(supplied,password):
+            await asyncio.sleep(.7); return web.json_response({'error':'رمز ورود صحیح نیست'},status=401)
+        res=web.json_response({'ok':True}); res.set_cookie(COOKIE,token(),httponly=True,secure=secure,samesite='Strict',max_age=28800,path='/'); return res
+    async def logout(req):
+        r=web.json_response({'ok':True}); r.del_cookie(COOKIE,path='/'); return r
+    async def overview(req):
+        s=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets,(SELECT COALESCE(SUM(balance),0) FROM users) balances")
+        return web.json_response({'stats':s,'products':await db.fetchall('SELECT * FROM prices ORDER BY symbol'),'orders':await db.fetchall('SELECT id,user_id,kind,item,total,status,created_at FROM orders ORDER BY id DESC LIMIT 20'),'layout':await get_layout(db),'buttons':await button_data(db)})
+    async def button_data(db):
+        result=[]
+        for key,default in DEFAULTS.items():
+            async def val(suffix, fallback):
+                row=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_{suffix}',)); return row['value'] if row else fallback
+            result.append({'key':key,'label':await val('label',default),'visible':await val('visible','1')!='0','color':await val('color',DEFAULT_COLORS[key]),'emoji':await val('emoji','')})
+        return result
+    async def save_menu(req):
+        data=await req.json(); buttons=data.get('buttons'); layout=data.get('layout')
+        if not isinstance(buttons,list) or len(buttons)!=len(DEFAULTS): return web.json_response({'error':'فهرست دکمه‌ها نامعتبر است'},status=400)
+        by_key={}
+        for item in buttons:
+            k=item.get('key'); label=item.get('label')
+            if k not in DEFAULTS or k in by_key or not isinstance(label,str) or not label.strip() or len(label)>64 or item.get('color') not in ('default','primary','success','danger') or not isinstance(item.get('visible'),bool): return web.json_response({'error':f'تنظیم دکمه نامعتبر است: {k}'},status=400)
+            by_key[k]=item
+        seen=[]
+        if not isinstance(layout,list) or not layout or any(not isinstance(r,list) or len(r) not in (1,2) for r in layout): return web.json_response({'error':'چیدمان هر ردیف باید یک یا دو دکمه داشته باشد'},status=400)
+        for row in layout:
+            for k in row:
+                if k not in DEFAULTS or k in seen: return web.json_response({'error':'چیدمان دارای دکمه نامعتبر یا تکراری است'},status=400)
+                seen.append(k)
+        if set(seen)!=set(DEFAULTS): return web.json_response({'error':'همه دکمه‌ها باید در چیدمان باشند'},status=400)
+        for k,item in by_key.items():
+            for suffix,value in [('label',item['label'].strip()),('visible','1' if item['visible'] else '0'),('color',item['color'])]:
+                await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'menu_{k}_{suffix}',value))
+        await save_layout(db,layout)
+        return web.json_response({'ok':True})
+    async def save_product(req):
+        data=await req.json(); symbol=data.get('symbol')
+        if symbol not in ('TON','TRX','STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M','USD_IRR'): return web.json_response({'error':'محصول نامعتبر است'},status=400)
+        try:
+            markup=float(data['markup']); fee=float(data['fee']); override=data.get('override')
+            override=None if override in ('',None) else float(override)
+            buy=bool(data['buy_enabled']); sell=bool(data['sell_enabled'])
+            if not (0<=markup<=500 and 0<=fee<=500 and (override is None or override>0)): raise ValueError
+        except (ValueError,TypeError,KeyError): return web.json_response({'error':'قیمت یا درصد نامعتبر است'},status=400)
+        await db.execute('UPDATE prices SET markup=?,fee=?,override=?,buy_enabled=?,sell_enabled=? WHERE symbol=?',(markup,fee,override,int(buy),int(sell),symbol))
+        return web.json_response({'ok':True})
+    async def get_settings(req):
+        rows=await db.fetchall("SELECT key,value FROM settings WHERE key IN ('welcome','rules','payment_info','support_username')")
+        return web.json_response({r['key']:r['value'] for r in rows})
+    async def save_settings(req):
+        data=await req.json(); allowed={'welcome','rules','payment_info','support_username'}
+        for k,v in data.items():
+            if k not in allowed or not isinstance(v,str) or len(v)>4000: return web.json_response({'error':'تنظیم نامعتبر است'},status=400)
+        for k,v in data.items(): await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,v))
+        return web.json_response({'ok':True})
+    app.router.add_post('/api/login',login); app.router.add_post('/api/logout',logout); app.router.add_get('/api/overview',overview); app.router.add_put('/api/menu',save_menu); app.router.add_put('/api/product',save_product); app.router.add_get('/api/settings',get_settings); app.router.add_put('/api/settings',save_settings)
+    app.router.add_static('/assets/',os.path.join(ROOT,'assets'),show_index=False)
+    return app
+
+async def main():
+    db=Database(os.getenv('DATABASE_PATH','data/coinvexi.sqlite3')); await db.connect()
+    app=create_app(db,None); runner=web.AppRunner(app,access_log=None); await runner.setup()
+    site=web.TCPSite(runner,'0.0.0.0',int(os.getenv('WEB_ADMIN_PORT','8080'))); await site.start()
+    print(f"Owner web console listening on 0.0.0.0:{os.getenv('WEB_ADMIN_PORT','8080')}")
+    await asyncio.Event().wait()
+if __name__=='__main__': asyncio.run(main())
