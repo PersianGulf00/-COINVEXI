@@ -3,3 +3,11 @@
 
 /* Narrow screens: reserve the fixed rail explicitly and prevent it covering page content. */
 @media(max-width:720px){body{overflow-x:hidden}main{box-sizing:border-box;max-width:calc(100vw - 60px);margin-right:60px;padding-inline:13px}.section-head h2,.section-head h3{line-height:1.5}.section-head>div{min-width:0}.builder-layout,.product-grid,.stats{min-width:0}}
+
+/* Responsive application shell: grid reserves the navigation rail instead of overlaying it. */
+body:not(.login-page){display:grid;grid-template-columns:minmax(0,1fr) 252px;grid-template-areas:"main sidebar";direction:ltr;align-items:stretch;min-width:0}
+body:not(.login-page)>.sidebar{grid-area:sidebar;position:sticky;inset:auto;top:0;width:auto;height:100vh;min-width:0}
+body:not(.login-page)>main{grid-area:main;direction:rtl;box-sizing:border-box;margin:0!important;width:100%;max-width:none;min-width:0;padding:30px 32px}
+body:not(.login-page) .tab,body:not(.login-page) header,body:not(.login-page) .section-head{min-width:0}
+@media(max-width:1000px){body:not(.login-page){grid-template-columns:minmax(0,1fr) 205px}body:not(.login-page)>main{padding:22px 20px}}
+@media(max-width:720px){body:not(.login-page){grid-template-columns:minmax(0,1fr) 58px;grid-template-areas:"main sidebar"}body:not(.login-page)>.sidebar{width:58px;padding:13px 6px}body:not(.login-page)>main{padding:18px 12px;max-width:100%;margin:0!important}.section-head{flex-wrap:wrap}.section-head>.primary{max-width:none}.builder-layout,.product-grid{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.head-right{flex-shrink:0}.hero{min-width:0}.hero h2{font-size:18px}}
