@@ -93,6 +93,12 @@ async def live_prices(m,db):
     lines.extend([f"نرخ بازار USDT/IRR: {((fx or {}).get('override') if fx and fx.get('override') is not None else (fx or {}).get('price') or 0):,.0f} ریال",f"منبع: {(source or {}).get('value','آخرین نرخ ذخیره‌شده')} + قیمت TON از Fragment",f"بروزرسانی: {last}"])
     await m.answer("\n".join(lines))
 
+@router.message(Command('rules'))
+async def show_rules_command(m,db):
+    row=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
+    text=row['value'] if row and row['value'].strip() else 'قوانین و شرایط در پنل مدیریت ثبت نشده است.'
+    await send_text(m,'📜 قوانین و شرایط\n\n'+text,db,'rules',entity_text=text,prefix='📜 قوانین و شرایط\n\n')
+
 @router.message(Command('help'))
 async def help_(m,db):
     rules=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
