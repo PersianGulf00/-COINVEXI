@@ -6,7 +6,7 @@ def admin_home(permissions=None,superadmin=True):
     rows=[]
     if full or 'users' in perms: rows.append([B(text='📊 آمار',callback_data='ap:stats'),B(text='👤 کاربران',callback_data='ap:users')])
     if full or 'orders' in perms or 'wallet' in perms: rows.append([B(text='📥 سفارش‌های منتظر',callback_data='ap:orders')])
-    if full or 'catalog' in perms: rows.append([B(text='💰 قیمت‌ها و نرخ ارز',callback_data='ap:prices'),B(text='🛒 محصولات',callback_data='ap:products')])
+    if full or 'catalog' in perms: rows.append([B(text='💰 قیمت‌ها و نرخ ارز',callback_data='ap:prices'),B(text='🛒 محصولات',callback_data='ap:products')]); rows.append([B(text='🎁 مدیریت گیفت‌های استارزی',callback_data='ap:stargifts')])
     if full or 'tickets' in perms: rows.append([B(text='🎫 تیکت‌ها',callback_data='ap:tickets')])
     if full or 'kyc' in perms: rows.append([B(text='🛡 احراز هویت',callback_data='ap:kyc')])
     if full or 'settings' in perms: rows.append([B(text='⚙️ تنظیمات ربات',callback_data='ap:settings'),B(text='🗂 منو',callback_data='ap:menu')])

@@ -7,7 +7,7 @@ from bot.states import Flow
 from bot.database.db import now
 from bot.services.admin_access import recipients
 from bot.services.pricing import round_to_thousand,selling_price
-from bot.services.star_gifts import STAR_GIFTS,GIFT_BY_KEY,GIFT_BY_ITEM
+from bot.services.star_gifts import load_star_gifts
 from bot.services.order_prompts import send_prompt
 
 router=Router()
@@ -32,30 +32,73 @@ async def show_star_gifts(m,db):
     stars=await db.price('STARS')
     if not stars or not stars['buy_enabled']:
         return await m.answer('فروش گیفت استارزی فعلاً غیرفعال است.')
-    rows=[[InlineKeyboardButton(text=f'{name} · {count} ⭐',callback_data=f'gift:select:{key}')] for key,name,count in STAR_GIFTS]
-    await m.answer('🎁 گیفت‌های تلگرام\nقیمت هر هدیه برحسب Stars درج شده؛ معادل ریالی با نرخ فعلی استارز هنگام ثبت سفارش نمایش داده می‌شود. برای سفارش فقط یوزرنیم گیرنده را وارد کن. ارسال هدیه پس از بررسی ادمین و به‌صورت دستی انجام می‌شود.',reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    gifts=await load_star_gifts(db)
+    if not gifts: return await m.answer('فعلاً گیفتی برای فروش ثبت نشده است.')
+    rows=[[InlineKeyboardButton(text=f"{g['name']} · {int(g['stars'])} ⭐",callback_data=f"gift:select:{g['key']}")] for g in gifts]
+    await m.answer('🎁 گیفت‌های تلگرام\nقیمت هر هدیه برحسب Stars است و معادل ریالی با نرخ جاری محاسبه می‌شود. ارسال پس از بررسی ادمین دستی است.',reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 @router.callback_query(F.data.startswith('gift:select:'))
 async def select_star_gift(c,state,db):
-    key=c.data.rsplit(':',1)[-1]; gift=GIFT_BY_KEY.get(key); stars=await db.price('STARS')
+    key=c.data.rsplit(':',1)[-1]; gift=next((g for g in await load_star_gifts(db) if g['key']==key),None); stars=await db.price('STARS')
     if not gift or not stars or not stars['buy_enabled']:
         return await c.answer('این هدیه فعلاً در دسترس نیست.',show_alert=True)
-    unit=round_to_thousand(gift['stars']*selling_price(stars))
-    await state.update_data(item=gift['item'],unit=unit,quantity=1,gift_stars=gift['stars'],gift_name=gift['name'])
+    unit=round_to_thousand(int(gift['stars'])*selling_price(stars))
+    await state.update_data(item=gift['item'],unit=unit,quantity=1,gift_stars=int(gift['stars']),gift_name=gift['name'])
     await state.set_state(Flow.star_gift_username)
     await c.message.answer(f"{gift['name']} · {gift['stars']} ⭐\nیوزرنیم تلگرام گیرنده را با یا بدون @ بفرست. معادل ریالی: {unit:,.0f} ریال.")
     await c.answer()
 
 @router.message(Flow.star_gift_username,lambda m:not (m.text or '').startswith('/'))
-async def star_gift_username(m,state,db):
+async def star_gift_username(m,state):
     username=(m.text or '').strip().lstrip('@')
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}',username):
         return await m.answer('یوزرنیم معتبر تلگرام را بفرست (۵ تا ۳۲ نویسه؛ بدون لینک).')
-    data=await state.get_data(); data.update(target_username='@'+username,quantity=1)
+    await state.update_data(target_username='@'+username,quantity=1)
+    await state.set_state(Flow.star_gift_sender)
+    kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='نمایش آیدی فرستنده',callback_data='gift:sender:visible')],[InlineKeyboardButton(text='ارسال ناشناس',callback_data='gift:sender:anonymous')]])
+    await m.answer('هدیه از طرف چه کسی ارسال شود؟',reply_markup=kb)
+
+@router.callback_query(F.data.startswith('gift:sender:'))
+async def choose_gift_sender(c,state):
+    mode=c.data.rsplit(':',1)[-1]
+    if mode not in ('visible','anonymous'): return await c.answer('گزینه نامعتبر است.',show_alert=True)
+    await state.update_data(gift_sender_mode=mode)
+    await state.set_state(Flow.star_gift_message)
+    kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='بدون متن',callback_data='gift:note:none')],[InlineKeyboardButton(text='نوشتن متن دلخواه',callback_data='gift:note:custom')]])
+    await c.message.answer('برای هدیه پیامی می‌خواهی؟',reply_markup=kb)
+    await c.answer()
+
+async def finish_star_gift_checkout(message,state,db,data):
     data['total']=round_to_thousand(data['unit'])
     await state.update_data(**data); await state.set_state(Flow.details)
-    target=f"\nیوزرنیم گیرنده: @{username} | قیمت گیفت: {data['gift_stars']} ⭐"
-    await send_prompt(m,db,'order_checkout',{'item':f"{data['gift_name']} ({data['gift_stars']} ⭐)",'target':target,'total':f"{data['total']:,.0f}"},reply_markup=await configured_payment_keyboard(db))
+    sender='نمایش آیدی فرستنده' if data.get('gift_sender_mode')=='visible' else 'ناشناس'
+    note=data.get('gift_note') or 'بدون متن'
+    target=f"\nیوزرنیم گیرنده: {data['target_username']}\nفرستنده: {sender}\nمتن هدیه: {note}"
+    await send_prompt(message,db,'order_checkout',{'item':f"{data['gift_name']} ({data['gift_stars']} ⭐)",'target':target,'total':f"{data['total']:,.0f}"},reply_markup=await configured_payment_keyboard(db))
+
+@router.callback_query(F.data.startswith('gift:note:'))
+async def choose_gift_note(c,state,db):
+    mode=c.data.rsplit(':',1)[-1]
+    data=await state.get_data()
+    if mode=='none':
+        data['gift_note']=''
+        await finish_star_gift_checkout(c.message,state,db,data)
+    elif mode=='custom':
+        data['gift_waiting_note']=True
+        await state.update_data(**data)
+        await c.message.answer('متن دلخواه هدیه را بفرست (حداکثر ۲۰۰ نویسه).')
+    else: return await c.answer('گزینه نامعتبر است.',show_alert=True)
+    await c.answer()
+
+@router.message(Flow.star_gift_message,lambda m:not (m.text or '').startswith('/'))
+async def star_gift_custom_message(m,state,db):
+    data=await state.get_data()
+    if not data.get('gift_waiting_note'): return await m.answer('ابتدا یکی از گزینه‌های متن هدیه را انتخاب کن.')
+    note=(m.text or '').strip()
+    if not note: return await m.answer('متن دلخواه را به‌صورت پیام متنی بفرست یا گزینه بدون متن را انتخاب کن.')
+    if len(note)>200: return await m.answer('متن هدیه حداکثر ۲۰۰ نویسه باشد.')
+    data.update(gift_note=note,gift_waiting_note=False)
+    await finish_star_gift_checkout(m,state,db,data)
 
 @router.callback_query(F.data=='premium')
 async def premium_cb(c):
@@ -152,7 +195,8 @@ async def submit_order(message,user_id,state,db,config,data,method,details,recei
     if data.get('target_username'):
         details=f"یوزرنیم گیرنده: {data['target_username']} | {details}"
     if data.get('gift_stars'):
-        details=f"قیمت گیفت: {data['gift_stars']} Stars | {details}"
+        sender='نمایش آیدی فرستنده' if data.get('gift_sender_mode')=='visible' else 'ناشناس'
+        details=f"قیمت گیفت: {data['gift_stars']} Stars | فرستنده: {sender} | متن هدیه: {data.get('gift_note') or 'بدون متن'} | {details}"
     user=await db.fetchone('SELECT full_name,username,phone,kyc_level,balance,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
     if method=='wallet':
         oid=await db.create_wallet_purchase(user_id,data['item'],data['quantity'],data['unit'],data['total'],details)
@@ -170,12 +214,12 @@ async def submit_order(message,user_id,state,db,config,data,method,details,recei
         await message.answer(f'✅ سفارش #{oid} ثبت شد و در صف بررسی و آماده‌سازی قرار گرفت. پس از شروع رسیدگی، نتیجه به شما اطلاع داده می‌شود.')
     await state.clear()
     names={'STARS':'تلگرام استارز','PREMIUM_3M':'تلگرام پرمیوم ۳ماهه','PREMIUM_6M':'تلگرام پرمیوم ۶ماهه','PREMIUM_12M':'تلگرام پرمیوم ۱۲ماهه','TON':'TON','TRX':'TRX'}
-    names.update({item:gift['name'] for item,gift in GIFT_BY_ITEM.items()})
+    names.update({gift['item']:gift['name'] for gift in await load_star_gifts(db)})
     buyer=user['full_name'] if user else str(user_id)
     handle='@'+user['username'] if user and user['username'] else 'ندارد'
     caption=(f'🧾 سفارش جدید #{oid}\n\n👤 نام: {buyer}\n🆔 شناسه عددی کاربر: {user_id}\n'
              f'🔗 یوزرنیم پروفایل: {handle}\n🎯 آیدی عددی گیرنده: {data.get("target_user_id") or "—"}\n🎯 یوزرنیم سفارش: {data.get("target_username") or "—"}\n🔐 آدرس کیف پول مقصد TON: {data.get("target_wallet_address") or "—"}\n'
-             f'📦 محصول: {names.get(data["item"],data["item"])}\n🔢 تعداد: {data["quantity"]:g}\n⭐ قیمت گیفت: {str(data.get("gift_stars", "—"))} Stars\n'
+             f'📦 محصول: {names.get(data["item"],data["item"])}\n🔢 تعداد: {data["quantity"]:g}\n⭐ قیمت گیفت: {str(data.get("gift_stars", "—"))} Stars\n🎭 فرستنده: {"نمایش آیدی" if data.get("gift_sender_mode")=="visible" else "ناشناس" if data.get("gift_sender_mode") else "—"}\n💌 متن هدیه: {data.get("gift_note") or "بدون متن"}\n'
              f'💰 مبلغ: {data["total"]:,.0f} ریال\n💳 پرداخت: {"کیف پول" if method=="wallet" else "دستی / رسید پیوست"}\n'
              f'🛡 احراز: سطح {user["kyc_level"] if user else 0}\n📱 تلفن تأییدشده: {user["phone"] if user and user["phone"] else "ندارد"}\n'
              f'💳 دارنده کارت احراز: {user["bank_cardholder_name"] if user and user["bank_cardholder_name"] else "ثبت نشده"} | ۴ رقم آخر: {user["bank_card_last4"] if user and user["bank_card_last4"] else "ندارد"}\n'
