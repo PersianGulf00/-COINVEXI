@@ -3,10 +3,10 @@ from aiogram.filters import Command,CommandStart
 from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
 from aiogram.exceptions import TelegramBadRequest
 import logging
-from bot.keyboards.common import menu,products,premium as premium_keyboard,wallet as wallet_keyboard,ticket
+from bot.keyboards.common import menu,products,premium as premium_keyboard,ticket
 from bot.filters.menu import MenuButton
 from bot.states import Flow
-from bot.handlers.kyc import show_onboarding
+from bot.handlers.kyc import show_onboarding,kyc2_button
 from bot.services.product_catalog import product_details,send_product_text
 from bot.services.pricing import round_to_thousand
 from bot.services.emoji import send_text
@@ -56,9 +56,23 @@ async def stars(m,db):
 
 @router.message(MenuButton('account'))
 async def account(m,db):
-    user=await db.fetchone('SELECT balance,blocked,kyc_level FROM users WHERE id=?',(m.from_user.id,))
+    user=await db.fetchone('SELECT balance,blocked,kyc_level,username,full_name,created_at FROM users WHERE id=?',(m.from_user.id,))
     if not user: return await m.answer('برای ساخت حساب /start را بزنید.')
-    await m.answer(f"حساب کاربری\nشناسه: {m.from_user.id}\nموجودی: {user['balance']:,.0f} ریال\nوضعیت: {'مسدود' if user['blocked'] else 'فعال'}",reply_markup=wallet_keyboard(user['kyc_level']))
+    stats=await db.fetchone("SELECT COUNT(*) AS purchases,COALESCE(SUM(total),0) AS spent FROM orders WHERE user_id=? AND kind='purchase' AND status='approved'",(m.from_user.id,))
+    username='@'+user['username'] if user['username'] else 'تنظیم نشده'
+    level=int(user['kyc_level'] or 0)
+    text=(f"👤 حساب کاربری COINVEXI\n"
+          f"━━━━━━━━━━━━━━━━━━\n"
+          f"🪪 نام: {user['full_name']}\n"
+          f"🆔 آیدی عددی: {m.from_user.id}\n"
+          f"🔗 یوزرنیم: {username}\n"
+          f"🛡 سطح احراز: {level}\n"
+          f"━━━━━━━━━━━━━━━━━━\n"
+          f"🛍 خریدهای موفق: {stats['purchases']}\n"
+          f"💳 مجموع خریدهای موفق: {stats['spent']:,.0f} ریال\n"
+          f"👛 موجودی کیف پول: {user['balance']:,.0f} ریال\n"
+          f"📌 وضعیت حساب: {'مسدود' if user['blocked'] else 'فعال'}")
+    await m.answer(text,reply_markup=kyc2_button() if level<2 else None)
 
 @router.message(MenuButton('mediator'))
 async def mediator(m):
