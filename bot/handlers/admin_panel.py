@@ -1,4 +1,4 @@
-import logging,json
+import logging,json,re
 from aiogram import Router,F
 from bot.database.db import now
 from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel,menu_editor,menu_button_actions,menu_colors
@@ -27,12 +27,17 @@ async def panel_actions(c,db,config,state):
         fx=await db.price('USD_IRR')
         await c.message.answer(f"آمار: کاربران {s['users']} | سفارش در انتظار {s['pending']} | تیکت باز {s['tickets']}\nگردش دفترکل: {s['volume']:,.0f} ریال\nنرخ بازار USDT/IRR: {((fx or {}).get('override') or (fx or {}).get('price') or 0):,.0f} ریال",reply_markup=back())
     elif action=='orders':
-        rows=await db.fetchall("SELECT id,user_id,kind,item,total,status,details FROM orders WHERE status='pending' ORDER BY id DESC LIMIT 15")
+        rows=await db.fetchall("SELECT id,user_id,kind,item,quantity,total,status,details FROM orders WHERE status='pending' ORDER BY id DESC LIMIT 15")
         if not rows: await c.message.answer('سفارش در انتظار نداریم.',reply_markup=back())
         for r in rows:
             from bot.keyboards.common import admin_order
-            detail=f"\nشبا: {r['details']}" if r['kind']=='withdrawal' and r.get('details') else ''
-            await c.message.answer(f"#{r['id']} | {r['kind']} | {r['item']} | کاربر {r['user_id']}\nمبلغ: {r['total']:,.0f} ریال{detail}",reply_markup=admin_order(r['id']))
+            if r['kind'] in ('crypto_deposit','crypto_withdrawal'):
+                detail=f"\n{'TXID' if r['kind']=='crypto_deposit' else 'آدرس مقصد'}: {r['details']}"
+                amount=f"{r['quantity']:,.6f} TON"
+            else:
+                detail=f"\nشماره کارت: {r['details']}" if r['kind']=='withdrawal' and r.get('details') else ''
+                amount=f"{r['total']:,.0f} ریال"
+            await c.message.answer(f"#{r['id']} | {r['kind']} | {r['item']} | کاربر {r['user_id']}\nمبلغ: {amount}{detail}",reply_markup=admin_order(r['id']))
     elif action=='prices' or action=='products':
         rows=await db.fetchall("SELECT * FROM prices ORDER BY CASE WHEN symbol='USD_IRR' THEN 0 ELSE 1 END,symbol")
         await c.message.answer('قیمت‌ها بر حسب ریال. TON/TRX و USDT از API عمومی تبدیل؛ Stars و Premium از Fragment × نرخ TON:',reply_markup=product_list(rows))
@@ -129,7 +134,7 @@ async def panel_actions(c,db,config,state):
         await c.message.answer('ویرایش همین دکمه:',reply_markup=menu_button_actions(key,label,new_visible,await setting(db,f'menu_{key}_color',DEFAULT_COLORS[key])))
     elif action=='edit':
         key=parts[2]; await state.set_state(Flow.admin_input); await state.update_data(panel_action='setting',setting_key=key)
-        await c.message.answer(f"مقدار جدید برای {key} را بفرستید:",reply_markup=input_cancel())
+        await c.message.answer('آدرس عمومی کیف پول TON برای دریافت واریزی‌ها را بفرستید:' if key=='ton_wallet_address' else f"مقدار جدید برای {key} را بفرستید:",reply_markup=input_cancel())
     elif action=='broadcast':
         await state.set_state(Flow.admin_input); await state.update_data(panel_action='broadcast')
         await c.message.answer('متن پیام همگانی را بفرستید. برای لغو، دکمه لغو را بزنید.',reply_markup=input_cancel())
@@ -226,14 +231,16 @@ async def admin_input(m,state,db,config):
         await state.clear(); await m.answer('Custom Emoji برای آیکن تمام دکمه‌های داخل پیام ثبت شد. از پنل وب می‌توانی آیکن سراسری را پاک کنی.')
     elif action=='setting':
         key=data['setting_key']
-        if key not in ('welcome','rules','payment_info','support_username','support_message'): return await m.answer('کلید تنظیمات مجاز نیست.')
-        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,raw_text))
-        entity_json=entities_json(raw_text,m.entities)
+        if key not in ('welcome','rules','payment_info','support_username','support_message','ton_wallet_address'): return await m.answer('کلید تنظیمات مجاز نیست.')
+        if key=='ton_wallet_address' and not re.fullmatch(r'[A-Za-z0-9:_-]{30,100}',text): return await m.answer('آدرس TON معتبر به نظر نمی‌رسد؛ آدرس کامل عمومی را بدون فاصله بفرست.')
+        value=text if key=='ton_wallet_address' else raw_text
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,value))
+        entity_json=entities_json(raw_text,m.entities) if key!='ton_wallet_address' else '[]'
         detected=json.loads(entity_json)
         if detected: await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'{key}_entities',entity_json))
         else: await db.execute('DELETE FROM settings WHERE key=?',(f'{key}_entities',))
         await state.clear()
-        result=(f'تنظیم ذخیره شد؛ {len(detected)} Custom Emoji واقعی شناسایی و ذخیره شد.' if detected else 'متن ذخیره شد، اما هیچ Custom Emoji واقعی در پیام تشخیص داده نشد؛ ایموجی‌های معمولی/کپی‌شده از وب متحرک نخواهند شد.')
+        result='آدرس دریافت TON ذخیره شد.' if key=='ton_wallet_address' else (f'تنظیم ذخیره شد؛ {len(detected)} Custom Emoji واقعی شناسایی و ذخیره شد.' if detected else 'متن ذخیره شد، اما هیچ Custom Emoji واقعی در پیام تشخیص داده نشد؛ ایموجی‌های معمولی/کپی‌شده از وب متحرک نخواهند شد.')
         await m.answer(result,reply_markup=settings())
     elif action=='user_search':
         try: uid=int(text)

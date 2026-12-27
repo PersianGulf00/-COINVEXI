@@ -59,7 +59,7 @@ class KycGateMiddleware(BaseMiddleware):
             if not row['phone'] and event.data!='kyc:level2':
                 await event.answer('ابتدا شماره تماس ایرانی را تأیید کنید.',show_alert=True); return None
             user_level=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(user.id,))
-            if user_level and int(user_level['kyc_level'] or 0)<2 and event.data not in ('topup','kyc:level2'):
+            if user_level and int(user_level['kyc_level'] or 0)<2 and event.data not in ('topup','kyc:level2') and not event.data.startswith('topup:'):
                 await event.answer('در سطح ۱ فقط شارژ ریالی فعال است. سایر خدمات با تأیید سطح ۲ در دسترس می‌شوند.',show_alert=True)
                 return None
             return await handler(event,data)

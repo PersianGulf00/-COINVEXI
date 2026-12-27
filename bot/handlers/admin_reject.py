@@ -20,6 +20,7 @@ async def reject_reason(m,state,db,config):
     if row['kind']=='topup': result=await db.decide_topup(oid,m.from_user.id,False,reason)
     elif row['kind']=='purchase': result=await db.settle_wallet_order(oid,m.from_user.id,False,reason)
     elif row['kind']=='withdrawal': result=await db.review_withdrawal(oid,m.from_user.id,False,reason)
+    elif row['kind'] in ('crypto_deposit','crypto_withdrawal'): result=await db.review_crypto_order(oid,m.from_user.id,False,reason)
     elif row['kind']=='sell':
         async with aiosqlite.connect(db.path) as conn:
             await conn.execute('BEGIN IMMEDIATE')
@@ -30,7 +31,7 @@ async def reject_reason(m,state,db,config):
     else: result=None
     await state.clear()
     if not result: return await m.answer('رد سفارش انجام نشد؛ احتمالاً قبلاً بررسی شده است.')
-    refund=' مبلغ رزروشده به کیف پولت برگشت.' if row['kind']=='withdrawal' else ''
+    refund=' مبلغ رزروشده به کیف پولت برگشت.' if row['kind']=='withdrawal' else (' مقدار TON رزروشده به موجودی برگشت.' if row['kind']=='crypto_withdrawal' else '')
     try: await m.bot.send_message(row['user_id'],f'درخواست #{oid} رد شد.{refund} دلیل: {reason}')
     except Exception: log.exception('ارسال اعلان رد سفارش ناموفق بود')
     await m.answer(f'سفارش #{oid} با دلیل ثبت‌شده رد شد.')

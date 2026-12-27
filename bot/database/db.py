@@ -6,7 +6,7 @@ def now(): return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 SCHEMA = """
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0, rules_accepted INTEGER NOT NULL DEFAULT 0, phone TEXT, kyc_level INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0, rules_accepted INTEGER NOT NULL DEFAULT 0, phone TEXT, kyc_level INTEGER NOT NULL DEFAULT 0, ton_balance REAL NOT NULL DEFAULT 0 CHECK(ton_balance>=0));
 CREATE TABLE IF NOT EXISTS transactions(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, amount REAL NOT NULL, balance_after REAL NOT NULL, reference TEXT, reason TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prices(symbol TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, markup REAL NOT NULL DEFAULT 10, fee REAL NOT NULL DEFAULT 5, override REAL, buy_enabled INTEGER NOT NULL DEFAULT 1, sell_enabled INTEGER NOT NULL DEFAULT 1, base_usd REAL NOT NULL DEFAULT 0, base_ton REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, item TEXT NOT NULL, quantity REAL NOT NULL, unit_price REAL NOT NULL, total REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending', payment_method TEXT, details TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, admin_id INTEGER, reject_reason TEXT);
@@ -27,7 +27,7 @@ class Database:
         async with aiosqlite.connect(self.path) as db:
             await db.executescript(SCHEMA); await db.commit()
             user_columns={r[1] for r in await (await db.execute("PRAGMA table_info(users)")).fetchall()}
-            for column,definition in (("rules_accepted","INTEGER NOT NULL DEFAULT 0"),("phone","TEXT"),("kyc_level","INTEGER NOT NULL DEFAULT 0")):
+            for column,definition in (("rules_accepted","INTEGER NOT NULL DEFAULT 0"),("phone","TEXT"),("kyc_level","INTEGER NOT NULL DEFAULT 0"),("ton_balance","REAL NOT NULL DEFAULT 0 CHECK(ton_balance>=0)")):
                 if column not in user_columns: await db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
             await db.commit()
             columns={r[1] for r in await (await db.execute("PRAGMA table_info(prices)")).fetchall()}
@@ -76,6 +76,26 @@ class Database:
             await db.commit(); return dict(row)
     async def register_user(self, user):
         await self.execute("INSERT INTO users(id,username,full_name,created_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name", (user.id,user.username,user.full_name or "",now()))
+    async def request_ton_withdrawal(self, uid, amount, address):
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory=aiosqlite.Row; await db.execute('BEGIN IMMEDIATE')
+            user=await (await db.execute('SELECT ton_balance,kyc_level FROM users WHERE id=?',(uid,))).fetchone()
+            if not user or user['kyc_level']<2: await db.rollback(); return 'kyc'
+            if amount<=0 or user['ton_balance']<amount: await db.rollback(); return 'balance'
+            await db.execute('UPDATE users SET ton_balance=ton_balance-? WHERE id=?',(amount,uid))
+            cur=await db.execute("INSERT INTO orders(user_id,kind,item,quantity,unit_price,total,payment_method,details,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(uid,'crypto_withdrawal','TON',amount,1,amount,'manual',address,now(),now()))
+            await db.commit(); return cur.lastrowid
+    async def review_crypto_order(self, order_id, admin_id, approved, reason=''):
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory=aiosqlite.Row; await db.execute('BEGIN IMMEDIATE')
+            row=await (await db.execute("SELECT * FROM orders WHERE id=? AND kind IN ('crypto_deposit','crypto_withdrawal') AND status='pending'",(order_id,))).fetchone()
+            if not row: await db.rollback(); return None
+            if row['kind']=='crypto_deposit' and approved:
+                await db.execute('UPDATE users SET ton_balance=ton_balance+? WHERE id=?',(row['quantity'],row['user_id']))
+            elif row['kind']=='crypto_withdrawal' and not approved:
+                await db.execute('UPDATE users SET ton_balance=ton_balance+? WHERE id=?',(row['quantity'],row['user_id']))
+            await db.execute('UPDATE orders SET status=?,admin_id=?,reject_reason=?,updated_at=? WHERE id=?',('approved' if approved else 'rejected',admin_id,reason,now(),order_id))
+            await db.commit(); return dict(row)
     async def request_withdrawal(self, uid, amount, sheba):
         async with aiosqlite.connect(self.path) as db:
             db.row_factory=aiosqlite.Row; await db.execute("BEGIN IMMEDIATE")

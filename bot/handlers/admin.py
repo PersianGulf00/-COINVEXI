@@ -25,7 +25,7 @@ async def find_user(m, db, config):
     try: uid=int(m.text.split(maxsplit=1)[1])
     except (ValueError,IndexError): return await m.answer("استفاده: /user <telegram_id>")
     u=await db.fetchone("SELECT * FROM users WHERE id=?",(uid,))
-    await m.answer(f"ID: {u['id']}\nنام: {u['full_name']}\nنام کاربری: @{u['username'] or 'ندارد'}\nموجودی: {u['balance']:,.0f} ریال\nمسدود: {'بله' if u['blocked'] else 'خیر'}\nثبت: {u['created_at']}" if u else "کاربر پیدا نشد.")
+    await m.answer(f"ID: {u['id']}\nنام: {u['full_name']}\nنام کاربری: @{u['username'] or 'ندارد'}\nموجودی: {u['balance']:,.0f} ریال\nموجودی TON: {u['ton_balance']:,.6f} TON\nمسدود: {'بله' if u['blocked'] else 'خیر'}\nثبت: {u['created_at']}" if u else "کاربر پیدا نشد.")
 
 @router.message(Command("balance"))
 async def balance(m,db,config):
@@ -150,6 +150,7 @@ async def decide(c,db,config,state):
     if row['kind']=='topup': result=await db.decide_topup(oid,c.from_user.id,approved)
     elif row['kind']=='purchase': result=await db.settle_wallet_order(oid,c.from_user.id,approved)
     elif row['kind']=='withdrawal': result=await db.review_withdrawal(oid,c.from_user.id,approved)
+    elif row['kind'] in ('crypto_deposit','crypto_withdrawal'): result=await db.review_crypto_order(oid,c.from_user.id,approved)
     elif row['kind']=='sell':
         async with aiosqlite.connect(db.path) as conn:
             await conn.execute("BEGIN IMMEDIATE")
@@ -165,7 +166,7 @@ async def decide(c,db,config,state):
     if result == 'insufficient': return await c.answer('موجودی کیف پول کاربر کافی نیست؛ سفارش باز ماند.',show_alert=True)
     if not result: return await c.answer("عملیات انجام نشد",show_alert=True)
     status='تایید شد' if approved else 'رد شد'
-    note='؛ پرداخت بانکی فقط پس از اقدام دستی ادمین انجام می‌شود.' if approved and row['kind']=='withdrawal' else ("؛ معادل سفارش به کیف پول افزوده شد." if approved and row['kind']=='sell' and row['payment_method']=='wallet' else "")
+    note='؛ پرداخت کارت فقط پس از انتقال دستی ادمین انجام می‌شود.' if approved and row['kind']=='withdrawal' else ('؛ TON پس از تأیید به موجودی اضافه شد.' if approved and row['kind']=='crypto_deposit' else ('؛ برداشت فقط پس از انتقال دستی TON توسط ادمین تأیید شود.' if approved and row['kind']=='crypto_withdrawal' else ("؛ معادل سفارش به کیف پول افزوده شد." if approved and row['kind']=='sell' and row['payment_method']=='wallet' else "")))
     try: await c.bot.send_message(row['user_id'],f"درخواست #{oid} {status}{note}")
     except Exception: log.exception("اعلان وضعیت سفارش ناموفق بود")
     await c.message.edit_reply_markup(reply_markup=None); await c.answer(status)
