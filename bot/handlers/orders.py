@@ -6,7 +6,6 @@ from bot.states import Flow
 from bot.database.db import now
 from bot.services.admin_access import recipients
 from bot.services.pricing import round_to_thousand
-from bot.services.product_catalog import product_details,send_product_text
 from bot.services.order_prompts import send_prompt
 
 router=Router()
@@ -29,23 +28,18 @@ async def choose(c,state,db):
     if not p or not p['buy_enabled']: return await c.answer('فروش این محصول فعلاً غیرفعال است',show_alert=True)
     profile=c.from_user.username
     unit=round_to_thousand(float(p['override'] if p['override'] is not None else p['price'])*(1+float(p['markup'])/100))
-    info=await product_details(db,item)
     await state.update_data(item=item,unit=unit,profile_username=profile)
-    await send_prompt(c.message,db,'order_warning')
     if is_premium_item(item):
         await state.set_state(Flow.premium_recipient)
-        await send_product_text(c.message,info['text'],info['entities'])
         await send_prompt(c.message,db,'premium_recipient',reply_markup=recipient_keyboard())
         await c.answer(); return
     if is_username_item(item):
         if not profile: return await c.answer('برای سفارش استارز ابتدا در تنظیمات تلگرام Username انتخاب کن.',show_alert=True)
         await state.set_state(Flow.order_username)
-        await send_product_text(c.message,info['text'],info['entities'])
         await send_prompt(c.message,db,'order_quantity')
         await c.message.answer(f'یوزرنیم خودت را بفرست: @{profile}. باید با پروفایل تلگرامت مطابقت داشته باشد.')
     else:
         await state.set_state(Flow.quantity)
-        await send_product_text(c.message,info['text'],info['entities'])
         await send_prompt(c.message,db,'order_quantity')
     await c.answer()
 
