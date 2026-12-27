@@ -1,7 +1,8 @@
 """Owner web console. Bind behind an HTTPS reverse proxy; never expose its port publicly without TLS/firewall."""
-import asyncio, hashlib, hmac, json, os, secrets, time
+import asyncio, hashlib, hmac, json, os, re, secrets, time
 from aiohttp import web
 from bot.database import Database
+from bot.database.db import now
 from bot.filters.menu import DEFAULTS, DEFAULT_COLORS
 from bot.services.menu_layout import get_layout, save_layout
 
@@ -83,6 +84,34 @@ def create_app(db, cfg):
         except (ValueError,TypeError,KeyError): return web.json_response({'error':'قیمت یا درصد نامعتبر است'},status=400)
         await db.execute('UPDATE prices SET markup=?,fee=?,override=?,buy_enabled=?,sell_enabled=? WHERE symbol=?',(markup,fee,override,int(buy),int(sell),symbol))
         return web.json_response({'ok':True})
+    async def list_cards(req):
+        return web.json_response(await db.fetchall('SELECT id,card_number,holder_name,active,created_at FROM payment_cards ORDER BY active DESC,id DESC'))
+    async def add_card(req):
+        try: data=await req.json()
+        except Exception: return web.json_response({'error':'فرمت درخواست نامعتبر است'},status=400)
+        number=re.sub(r'[^0-9]','',str(data.get('card_number','')))
+        holder=str(data.get('holder_name','')).strip()
+        if not re.fullmatch(r'\d{16}',number) or not 2<=len(holder)<=80: return web.json_response({'error':'شماره کارت باید ۱۶ رقم و نام دارنده معتبر باشد.'},status=400)
+        existing=await db.fetchone('SELECT COUNT(*) n FROM payment_cards WHERE card_number=?',(number,))
+        if existing and existing['n']: return web.json_response({'error':'این شماره کارت قبلاً ثبت شده است.'},status=409)
+        cards=await db.fetchall('SELECT id FROM payment_cards WHERE active=1')
+        cur=await db.execute('INSERT INTO payment_cards(card_number,holder_name,active,created_at) VALUES(?,?,?,?)',(number,holder,0 if cards else 1,now()))
+        return web.json_response({'ok':True,'id':cur.lastrowid})
+    async def activate_card(req):
+        card_id=int(req.match_info['card_id'])
+        card=await db.fetchone('SELECT id FROM payment_cards WHERE id=?',(card_id,))
+        if not card: return web.json_response({'error':'کارت پیدا نشد.'},status=404)
+        await db.execute('UPDATE payment_cards SET active=0')
+        await db.execute('UPDATE payment_cards SET active=1 WHERE id=?',(card_id,))
+        return web.json_response({'ok':True})
+    async def delete_card(req):
+        card_id=int(req.match_info['card_id']); old=await db.fetchone('SELECT active FROM payment_cards WHERE id=?',(card_id,))
+        if not old: return web.json_response({'error':'کارت پیدا نشد.'},status=404)
+        await db.execute('DELETE FROM payment_cards WHERE id=?',(card_id,))
+        if old['active']:
+            next_card=await db.fetchone('SELECT id FROM payment_cards ORDER BY id DESC LIMIT 1')
+            if next_card: await db.execute('UPDATE payment_cards SET active=1 WHERE id=?',(next_card['id'],))
+        return web.json_response({'ok':True})
     async def get_settings(req):
         rows=await db.fetchall("SELECT key,value FROM settings WHERE key IN ('welcome','rules','payment_info','support_username','support_message','inline_button_style','inline_button_emoji_id','inline_style_rules','inline_style_products','inline_style_payments','inline_style_reviews','inline_style_support','inline_style_admin','inline_style_other')")
         result={r['key']:r['value'] for r in rows}
@@ -102,7 +131,7 @@ def create_app(db, cfg):
         for k,v in data.items(): await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,v))
         if clear_emoji: await db.execute("DELETE FROM settings WHERE key='inline_button_emoji_id'")
         return web.json_response({'ok':True})
-    app.router.add_post('/api/login',login); app.router.add_post('/api/logout',logout); app.router.add_get('/api/overview',overview); app.router.add_put('/api/menu',save_menu); app.router.add_put('/api/product',save_product); app.router.add_get('/api/settings',get_settings); app.router.add_put('/api/settings',save_settings)
+    app.router.add_post('/api/login',login); app.router.add_post('/api/logout',logout); app.router.add_get('/api/overview',overview); app.router.add_put('/api/menu',save_menu); app.router.add_put('/api/product',save_product); app.router.add_get('/api/settings',get_settings); app.router.add_put('/api/settings',save_settings); app.router.add_get('/api/cards',list_cards); app.router.add_post('/api/cards',add_card); app.router.add_put('/api/cards/{card_id}/active',activate_card); app.router.add_delete('/api/cards/{card_id}',delete_card)
     app.router.add_static('/assets/',os.path.join(ROOT,'assets'),show_index=False)
     return app
 

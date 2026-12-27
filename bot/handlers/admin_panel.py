@@ -55,6 +55,9 @@ async def panel_actions(c,db,config,state):
             col='buy_enabled' if action=='togglebuy' else 'sell_enabled'; await db.execute(f'UPDATE prices SET {col}=? WHERE symbol=?',(0 if p[col] else 1,symbol))
         p=await db.price(symbol); await c.message.answer(f"تنظیم بروزرسانی شد: {symbol}",reply_markup=product_actions(symbol,p))
     elif action=='settings': await c.message.answer('تنظیمات قابل ویرایش را انتخاب کنید:',reply_markup=settings())
+    elif action=='cards':
+        from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+        await c.message.answer('مدیریت شماره کارت‌ها، نام دارنده و انتخاب کارت فعال در پنل وب انجام می‌شود.',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='بازکردن پنل کارت‌ها',url='https://vortexnett.shop')],[InlineKeyboardButton(text='بازگشت',callback_data='ap:settings')]]))
     elif action=='menu':
         items=[]
         for key,default in DEFAULTS.items():

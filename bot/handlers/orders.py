@@ -1,13 +1,16 @@
 import re
 from aiogram import Router,F
-from aiogram.types import CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButton
+from aiogram.types import CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButton,ReplyKeyboardMarkup,KeyboardButton,ReplyKeyboardRemove
 from bot.keyboards.common import premium,admin_order
 from bot.states import Flow
 from bot.database.db import now
 
 router=Router()
 
-def is_username_item(item): return item=='STARS' or item.startswith('PREMIUM_')
+def is_username_item(item): return item=='STARS'
+def is_premium_item(item): return item.startswith('PREMIUM_')
+def recipient_keyboard():
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='👤 برای خودم',style='success')],[KeyboardButton(text='🆔 وارد کردن آیدی دیگر',style='primary')]],resize_keyboard=True,one_time_keyboard=True)
 
 def payment_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='💳 پرداخت از کیف پول',callback_data='orderpay:wallet')],[InlineKeyboardButton(text='🏦 پرداخت دستی / ارسال رسید',callback_data='orderpay:manual')]])
@@ -21,9 +24,14 @@ async def choose(c,state,db):
     item=c.data.split(':',1)[1]; p=await db.price(item)
     if not p or not p['buy_enabled']: return await c.answer('فروش این محصول فعلاً غیرفعال است',show_alert=True)
     profile=c.from_user.username
-    await state.update_data(item=item,unit=float(p['override'] if p['override'] is not None else p['price'])*(1+float(p['markup'])/100),profile_username=profile)
+    unit=float(p['override'] if p['override'] is not None else p['price'])*(1+float(p['markup'])/100)
+    await state.update_data(item=item,unit=unit,profile_username=profile)
+    if is_premium_item(item):
+        await state.set_state(Flow.premium_recipient)
+        await c.message.answer('اشتراک برای چه کسی است؟ «برای خودم» شناسه عددی همین حساب را خودکار ثبت می‌کند؛ برای شخص دیگر، گزینه‌ی واردکردن آیدی را بزن.',reply_markup=recipient_keyboard())
+        await c.answer(); return
     if is_username_item(item):
-        if not profile: return await c.answer('برای سفارش استارز و پرمیوم ابتدا در تنظیمات تلگرام Username انتخاب کن.',show_alert=True)
+        if not profile: return await c.answer('برای سفارش استارز ابتدا در تنظیمات تلگرام Username انتخاب کن.',show_alert=True)
         await state.set_state(Flow.order_username)
         await c.message.answer(f'برای ادامه یوزرنیم خودت را با @ بفرست؛ باید با یوزرنیم پروفایل تلگرامت (@{profile}) یکسان باشد.')
     else:
@@ -31,6 +39,32 @@ async def choose(c,state,db):
         base=float(p['override'] if p['override'] is not None else p['price'])
         await c.message.answer(f'قیمت هر واحد {item}: {base*(1+float(p["markup"])/100):,.0f} ریال. مقدار را بفرستید.')
     await c.answer()
+
+async def premium_payment_prompt(message,user_id,state,db,target_id):
+    data=await state.get_data(); card=await db.fetchone('SELECT card_number,holder_name FROM payment_cards WHERE active=1 ORDER BY id DESC LIMIT 1')
+    if not card:
+        await state.clear(); return await message.answer('کارت پرداخت هنوز توسط مدیریت ثبت نشده است. بعداً دوباره تلاش کن یا با پشتیبانی تماس بگیر.',reply_markup=ReplyKeyboardRemove())
+    total=round(float(data['unit'])); data.update(target_user_id=int(target_id),quantity=1,total=total,premium_order=True)
+    await state.update_data(**data); await state.set_state(Flow.order_receipt)
+    item_name={'PREMIUM_3M':'۳ ماهه','PREMIUM_6M':'۶ ماهه','PREMIUM_12M':'۱۲ ماهه'}.get(data['item'],data['item'])
+    text=(f'🛒 سفارش تلگرام پرمیوم {item_name}\nشناسه مقصد: {target_id}\n\nمبلغ قابل پرداخت: {total:,.0f} ریال\n'
+          f'شماره کارت: {card["card_number"]}\nبه نام: {card["holder_name"]}\n\nپس از پرداخت، فقط عکس یا فایل رسید را همین‌جا ارسال کن.')
+    await message.answer(text,reply_markup=ReplyKeyboardRemove())
+
+@router.message(Flow.premium_recipient,F.text=='👤 برای خودم')
+async def premium_for_self(m,state,db):
+    await premium_payment_prompt(m,m.from_user.id,state,db,m.from_user.id)
+
+@router.message(Flow.premium_recipient,F.text=='🆔 وارد کردن آیدی دیگر')
+async def premium_for_other(m,state):
+    await state.set_state(Flow.premium_target_id)
+    await m.answer('آیدی عددی تلگرامِ گیرنده را بفرست:',reply_markup=ReplyKeyboardRemove())
+
+@router.message(Flow.premium_target_id,lambda m:not (m.text or '').startswith('/'))
+async def premium_target(m,state,db):
+    value=(m.text or '').strip()
+    if not re.fullmatch(r'\d{5,15}',value): return await m.answer('آیدی باید فقط عدد و بین ۵ تا ۱۵ رقم باشد.')
+    await premium_payment_prompt(m,m.from_user.id,state,db,int(value))
 
 @router.message(Flow.order_username,lambda m:not (m.text or '').startswith('/'))
 async def order_username(m,state):
@@ -59,7 +93,7 @@ async def submit_order(message,user_id,state,db,config,data,method,details,recei
     buyer=user['full_name'] if user else str(user_id)
     handle='@'+user['username'] if user and user['username'] else 'ندارد'
     caption=(f'🧾 سفارش جدید #{oid}\n\n👤 نام: {buyer}\n🆔 شناسه عددی کاربر: {user_id}\n'
-             f'🔗 یوزرنیم پروفایل: {handle}\n🎯 یوزرنیم سفارش: {data.get("target_username") or "—"}\n'
+             f'🔗 یوزرنیم پروفایل: {handle}\n🎯 آیدی عددی گیرنده: {data.get("target_user_id") or "—"}\n🎯 یوزرنیم سفارش: {data.get("target_username") or "—"}\n'
              f'📦 محصول: {names.get(data["item"],data["item"])}\n🔢 تعداد: {data["quantity"]:g}\n'
              f'💰 مبلغ: {data["total"]:,.0f} ریال\n💳 پرداخت: {"کیف پول" if method=="wallet" else "دستی / رسید پیوست"}\n'
              f'🛡 احراز: سطح {user["kyc_level"] if user else 0}\n📱 تلفن تأییدشده: {user["phone"] if user and user["phone"] else "ندارد"}\n'
@@ -78,14 +112,17 @@ async def choose_payment(c,state,db,config):
     if c.data=='orderpay:wallet':
         await submit_order(c.message,c.from_user.id,state,db,config,data,'wallet','پرداخت از کیف پول')
         return await c.answer('سفارش ثبت شد')
+    card=await db.fetchone('SELECT card_number,holder_name FROM payment_cards WHERE active=1 ORDER BY id DESC LIMIT 1')
+    if not card: return await c.answer('کارت پرداخت هنوز در پنل وب ثبت و فعال نشده است.',show_alert=True)
     await state.set_state(Flow.order_receipt)
-    info=await db.fetchone("SELECT value FROM settings WHERE key='payment_info'")
-    msg='اطلاعات پرداخت:\n'+info['value'] if info and info['value'].strip() else 'اطلاعات پرداخت را از پشتیبانی بگیر.'
-    await c.message.answer(msg+'\n\nپس از پرداخت، عکس رسید را همین‌جا بفرست. شماره کارت کامل/CVV را ارسال نکن.')
+    await c.message.answer(f"مبلغ قابل پرداخت: {data['total']:,.0f} ریال\nشماره کارت: {card['card_number']}\nبه نام: {card['holder_name']}\n\nپس از پرداخت، عکس یا فایل رسید را همین‌جا بفرست.",reply_markup=ReplyKeyboardRemove())
     await c.answer()
 
 @router.message(Flow.order_receipt,lambda m:not (m.text or '').startswith('/'))
 async def order_receipt(m,state,db,config):
-    if not (m.photo or m.document or m.text): return await m.answer('عکس رسید، فایل یا توضیح پرداخت را بفرست.')
-    data=await state.get_data(); details=(m.caption or m.text or 'رسید پیوست').strip()
+    data=await state.get_data()
+    if data.get('premium_order') and not (m.photo or m.document): return await m.answer('برای ثبت سفارش پرمیوم فقط عکس یا فایل رسید پرداخت را ارسال کن؛ روش پرداخت یا مبلغ را دوباره ننویس.')
+    if not (m.photo or m.document or m.text): return await m.answer('عکس رسید یا فایل پرداخت را بفرست.')
+    receipt_text=(m.caption or m.text or 'رسید پیوست').strip()
+    details=(f"شناسه مقصد تلگرام: {data['target_user_id']} | رسید: {receipt_text}" if data.get('premium_order') else receipt_text)
     await submit_order(m,m.from_user.id,state,db,config,data,'manual',details,receipt=m if (m.photo or m.document) else None)

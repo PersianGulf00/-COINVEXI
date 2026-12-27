@@ -20,10 +20,11 @@ async def history(c,db):
 async def topup_start(c,state,db):
     user=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(c.from_user.id,))
     if not user or user['kyc_level']<1: return await c.answer('ابتدا احراز سطح ۱ را کامل کنید.',show_alert=True)
+    card=await db.fetchone('SELECT card_number,holder_name FROM payment_cards WHERE active=1 ORDER BY id DESC LIMIT 1')
+    if not card: return await c.answer('کارت پرداخت هنوز در پنل وب ثبت و فعال نشده است.',show_alert=True)
     await state.set_state(Flow.topup)
-    info=await db.fetchone("SELECT value FROM settings WHERE key='payment_info'")
-    extra=f"\nاطلاعات پرداخت: {info['value']}" if info else ""
-    await c.message.answer("مبلغ شارژ را به ریال وارد کنید (عدد صحیح)."+extra); await c.answer()
+    await c.message.answer(f"کارت شارژ ریالی:\nشماره کارت: {card['card_number']}\nبه نام: {card['holder_name']}\n\nمبلغ شارژ را به ریال وارد کن (عدد صحیح).")
+    await c.answer()
 
 @router.message(Flow.topup, lambda m: not (m.text or "").startswith("/"))
 async def topup_amount(m,state,db):
