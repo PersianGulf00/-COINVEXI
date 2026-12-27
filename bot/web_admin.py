@@ -141,7 +141,10 @@ def create_app(db, cfg):
             return web.json_response({'error':'رنگ دکمه نامعتبر است'},status=400)
         if any(k.startswith('inline_style_') and v not in (*valid_styles,'inherit') for k,v in data.items()):
             return web.json_response({'error':'رنگ گروه دکمه نامعتبر است'},status=400)
-        for k,v in data.items(): await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,v))
+        for k,v in data.items():
+            await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,v))
+            if k in ('welcome','rules','payment_info','support_message'):
+                await db.execute('DELETE FROM settings WHERE key=?',(f'{k}_entities',))
         if clear_emoji: await db.execute("DELETE FROM settings WHERE key='inline_button_emoji_id'")
         return web.json_response({'ok':True})
     app.router.add_post('/api/login',login); app.router.add_post('/api/logout',logout); app.router.add_get('/api/overview',overview); app.router.add_put('/api/menu',save_menu); app.router.add_put('/api/product',save_product); app.router.add_get('/api/settings',get_settings); app.router.add_put('/api/settings',save_settings); app.router.add_get('/api/cards',list_cards); app.router.add_post('/api/cards',add_card); app.router.add_put('/api/cards/{card_id}/active',activate_card); app.router.add_delete('/api/cards/{card_id}',delete_card)

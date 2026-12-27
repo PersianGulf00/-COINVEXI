@@ -5,7 +5,7 @@ from bot.keyboards.admin import admin_home,back,settings,product_list,product_ac
 from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
 from bot.services.menu import send_menu
 from bot.states import Flow
-from bot.services.emoji import strip_custom_emoji_fallback
+from bot.services.emoji import strip_custom_emoji_fallback,entities_json
 from bot.services.menu_layout import get_layout,save_layout,place
 
 log=logging.getLogger(__name__); router=Router()
@@ -220,8 +220,11 @@ async def admin_input(m,state,db,config):
     elif action=='setting':
         key=data['setting_key']
         if key not in ('welcome','rules','payment_info','support_username','support_message'): return await m.answer('کلید تنظیمات مجاز نیست.')
-        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,text))
-        await state.clear(); await m.answer('تنظیم ذخیره شد.',reply_markup=settings())
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,raw_text))
+        entity_json=entities_json(raw_text,m.entities)
+        if json.loads(entity_json): await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'{key}_entities',entity_json))
+        else: await db.execute('DELETE FROM settings WHERE key=?',(f'{key}_entities',))
+        await state.clear(); await m.answer('تنظیم ذخیره شد؛ ایموجی‌های متحرک پیام نیز در متن ثبت شدند.',reply_markup=settings())
     elif action=='user_search':
         try: uid=int(text)
         except ValueError: return await m.answer('شناسه باید عددی باشد.')

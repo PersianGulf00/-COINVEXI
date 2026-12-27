@@ -3,12 +3,13 @@ from aiogram.types import CallbackQuery
 from bot.keyboards.common import ticket
 from bot.states import Flow
 from bot.database.db import now
+from bot.services.emoji import send_text
 from bot.filters.menu import MenuButton
 router=Router()
 @router.message(MenuButton("support"))
 async def support(m,db,config):
     custom=await db.fetchone("SELECT value FROM settings WHERE key='support_message'")
-    await m.answer(custom['value'] if custom and custom['value'].strip() else "پشتیبانی",reply_markup=ticket())
+    await send_text(m,custom['value'] if custom and custom['value'].strip() else "پشتیبانی",db,'support_message',reply_markup=ticket())
     setting=await db.fetchone("SELECT value FROM settings WHERE key='support_username'")
     handle=setting['value'] if setting else config.support_username
     if handle:

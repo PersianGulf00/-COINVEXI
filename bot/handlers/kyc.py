@@ -4,6 +4,7 @@ from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton,ReplyKeyboar
 from bot.database.db import now
 from bot.states import Flow
 from bot.keyboards.common import menu
+from bot.services.emoji import send_text
 
 router=Router()
 
@@ -22,7 +23,7 @@ async def show_onboarding(message,db,user_id):
         terms=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
         text=terms['value'] if terms and terms['value'].strip() else 'برای استفاده از خدمات، قوانین فروشگاه را مطالعه و تأیید کنید. ثبت و بررسی سفارش‌ها دستی است.'
         kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ قوانین را می‌پذیرم',callback_data='kyc:accept')]])
-        await message.answer('📜 قوانین و شرایط\n\n'+text,reply_markup=kb)
+        await send_text(message,'📜 قوانین و شرایط\n\n'+text,db,'rules',entity_text=text,prefix='📜 قوانین و شرایط\n\n',reply_markup=kb)
         return
     if not row['phone']:
         await message.answer('برای ادامه، شماره تماس ایرانی خود را با دکمه‌ی زیر به‌صورت Contact تلگرام به اشتراک بگذارید. شماره‌های غیرایرانی پذیرفته نمی‌شوند.',reply_markup=contact_keyboard())

@@ -9,6 +9,7 @@ from bot.states import Flow
 from bot.handlers.kyc import show_onboarding,kyc2_button
 from bot.services.product_catalog import product_details,send_product_text
 from bot.services.pricing import round_to_thousand
+from bot.services.emoji import send_text
 router=Router()
 
 @router.message(CommandStart())
@@ -20,10 +21,10 @@ async def start(m,db,state):
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
     welcome=(setting['value'].strip() if setting and setting['value'] and setting['value'].strip() else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است.")
     try:
-        await m.answer(welcome,reply_markup=await menu(db))
+        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db))
     except TelegramBadRequest:
         logging.getLogger(__name__).exception('Premium emoji rejected by Telegram; retrying with plain keyboard/text')
-        await m.answer(welcome,reply_markup=await menu(db,include_custom_emoji=False))
+        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,include_custom_emoji=False))
         await m.answer('ایموجی سفارشی در این ربات مجوز استفاده ندارد؛ عنوان و رنگ دکمه‌ها اعمال شد، اما آیکن متحرک را مالک Premium ربات باید فعال کند.')
     user=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(m.from_user.id,))
     if user and user['kyc_level']<2:
@@ -96,7 +97,7 @@ async def live_prices(m,db):
 async def help_(m,db):
     rules=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
     text=rules['value'] if rules else "مبلغ سفارش هنگام ثبت ثابت می‌شود. سفارش‌ها و تحویل‌ها دستی و پس از بررسی ادمین انجام می‌شوند؛ پرداخت یا تحویل خودکار بلاکچینی نداریم."
-    await m.answer(text)
+    await send_text(m,text,db,'rules')
 
 
 async def product_command(m,db,symbol):
