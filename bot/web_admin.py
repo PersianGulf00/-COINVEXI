@@ -84,13 +84,23 @@ def create_app(db, cfg):
         await db.execute('UPDATE prices SET markup=?,fee=?,override=?,buy_enabled=?,sell_enabled=? WHERE symbol=?',(markup,fee,override,int(buy),int(sell),symbol))
         return web.json_response({'ok':True})
     async def get_settings(req):
-        rows=await db.fetchall("SELECT key,value FROM settings WHERE key IN ('welcome','rules','payment_info','support_username','support_message')")
-        return web.json_response({r['key']:r['value'] for r in rows})
+        rows=await db.fetchall("SELECT key,value FROM settings WHERE key IN ('welcome','rules','payment_info','support_username','support_message','inline_button_style','inline_button_emoji_id','inline_style_rules','inline_style_products','inline_style_payments','inline_style_reviews','inline_style_support','inline_style_admin','inline_style_other')")
+        result={r['key']:r['value'] for r in rows}
+        result.setdefault('inline_button_style','default')
+        result['inline_button_emoji_set']=bool(result.pop('inline_button_emoji_id',None))
+        return web.json_response(result)
     async def save_settings(req):
-        data=await req.json(); allowed={'welcome','rules','payment_info','support_username','support_message'}
+        data=await req.json(); allowed={'welcome','rules','payment_info','support_username','support_message','inline_button_style','inline_style_rules','inline_style_products','inline_style_payments','inline_style_reviews','inline_style_support','inline_style_admin','inline_style_other'}
+        clear_emoji=data.pop('clear_inline_button_emoji',False)
         for k,v in data.items():
             if k not in allowed or not isinstance(v,str) or len(v)>4000: return web.json_response({'error':'تنظیم نامعتبر است'},status=400)
+        valid_styles=('default','primary','success','danger')
+        if 'inline_button_style' in data and data['inline_button_style'] not in valid_styles:
+            return web.json_response({'error':'رنگ دکمه نامعتبر است'},status=400)
+        if any(k.startswith('inline_style_') and v not in (*valid_styles,'inherit') for k,v in data.items()):
+            return web.json_response({'error':'رنگ گروه دکمه نامعتبر است'},status=400)
         for k,v in data.items(): await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,v))
+        if clear_emoji: await db.execute("DELETE FROM settings WHERE key='inline_button_emoji_id'")
         return web.json_response({'ok':True})
     app.router.add_post('/api/login',login); app.router.add_post('/api/logout',logout); app.router.add_get('/api/overview',overview); app.router.add_put('/api/menu',save_menu); app.router.add_put('/api/product',save_product); app.router.add_get('/api/settings',get_settings); app.router.add_put('/api/settings',save_settings)
     app.router.add_static('/assets/',os.path.join(ROOT,'assets'),show_index=False)

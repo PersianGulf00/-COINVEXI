@@ -192,6 +192,11 @@ async def admin_input(m,state,db,config):
             color=await setting(db,f'menu_{k}_color',DEFAULT_COLORS[k])
             items.append((k,await setting(db,f'menu_{k}_label',default),(await setting(db,f'menu_{k}_visible','1'))!='0',color if color!='default' else None))
         await m.answer('ویرایش دکمه‌های منو:',reply_markup=menu_editor(items))
+    elif action=='inline_button_emoji':
+        _,custom_id=strip_custom_emoji_fallback(raw_text,m.entities)
+        if not custom_id: return await m.answer('پیامت Custom Emoji entity نداشت؛ خود ایموجی متحرک تلگرام را داخل همان پیام انتخاب و بفرست.')
+        await db.execute("INSERT INTO settings(key,value) VALUES('inline_button_emoji_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(custom_id,))
+        await state.clear(); await m.answer('Custom Emoji برای آیکن تمام دکمه‌های داخل پیام ثبت شد. از پنل وب می‌توانی آیکن سراسری را پاک کنی.')
     elif action=='setting':
         key=data['setting_key']
         if key not in ('welcome','rules','payment_info','support_username','support_message'): return await m.answer('کلید تنظیمات مجاز نیست.')

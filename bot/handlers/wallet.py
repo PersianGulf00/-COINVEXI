@@ -2,6 +2,7 @@ import re
 from aiogram import Router,F
 from bot.keyboards.common import wallet,admin_order
 from bot.states import Flow
+from bot.database.db import now
 from bot.filters.menu import MenuButton
 router=Router()
 
@@ -34,13 +35,19 @@ async def topup_amount(m,state,db):
 @router.message(Flow.topup_receipt, lambda m: not (m.text or "").startswith("/"))
 async def topup_receipt(m,state,db,config):
     data=await state.get_data(); info=m.caption or m.text or "رسید پیوست"
-    oid=await db.create_order(m.from_user.id,"topup","wallet",1,data["amount"],data["amount"],"manual",info)
-    await m.answer(f"درخواست شارژ #{oid} ثبت شد و در انتظار بررسی است."); await state.clear()
+    oid=await db.create_order(m.from_user.id,'topup','wallet',1,data['amount'],data['amount'],'manual',info)
+    u=await db.fetchone('SELECT full_name,username,phone,kyc_level FROM users WHERE id=?',(m.from_user.id,))
+    await m.answer(f'✅ درخواست شارژ #{oid} ثبت شد و برای بررسی مدیریت ارسال شد.'); await state.clear()
+    handle='@'+u['username'] if u and u['username'] else 'ندارد'
+    summary=(f'💳 درخواست شارژ ریالی #{oid}\n\n👤 نام: {u["full_name"] if u else m.from_user.full_name}\n'
+             f'🆔 شناسه عددی کاربر: {m.from_user.id}\n🔗 یوزرنیم: {handle}\n📱 تلفن تأییدشده: {u["phone"] if u and u["phone"] else "ندارد"}\n'
+             f'🛡 سطح احراز: {u["kyc_level"] if u else 0}\n💰 مبلغ: {data["amount"]:,.0f} ریال\n'
+             f'📝 توضیح رسید: {info}\n🕓 زمان: {now()}')
     for admin in config.admin_ids:
-        await m.bot.send_message(admin,f"درخواست شارژ #{oid}\nکاربر: {m.from_user.id}\nمبلغ: {data['amount']:,.0f} ریال\n{info}",reply_markup=admin_order(oid))
+        await m.bot.send_message(admin,summary,reply_markup=admin_order(oid))
         if m.photo or m.document:
-            try: await m.copy_to(admin)
-            except Exception: import logging; logging.getLogger(__name__).exception("ارسال رسید شارژ به ادمین ناموفق بود")
+            try: await m.copy_to(admin,caption=f'📎 رسید شارژ #{oid} | شناسه کاربر: {m.from_user.id}')
+            except Exception: import logging; logging.getLogger(__name__).exception('ارسال رسید شارژ به ادمین ناموفق بود')
 
 @router.callback_query(F.data=='withdraw:start')
 async def withdraw_start(c,state,db):
@@ -70,6 +77,12 @@ async def withdraw_sheba(m,state,db,config):
     if result=='kyc': return await m.answer('برداشت فقط پس از تأیید سطح ۲ فعال می‌شود.')
     if result=='balance': return await m.answer('موجودی کافی نیست؛ درخواست ثبت نشد.')
     oid=result
-    await m.answer(f'درخواست برداشت #{oid} ثبت شد. مبلغ تا تصمیم ادمین رزرو است؛ پرداخت بانکی فقط به‌صورت دستی انجام می‌شود.')
+    u=await db.fetchone('SELECT full_name,username,phone,kyc_level FROM users WHERE id=?',(m.from_user.id,))
+    await m.answer(f'✅ درخواست برداشت #{oid} ثبت شد. مبلغ تا تصمیم ادمین رزرو است؛ پرداخت بانکی فقط به‌صورت دستی انجام می‌شود.')
+    handle='@'+u['username'] if u and u['username'] else 'ندارد'
+    summary=(f'🏦 درخواست برداشت #{oid}\n\n👤 نام: {u["full_name"] if u else m.from_user.full_name}\n'
+             f'🆔 شناسه عددی کاربر: {m.from_user.id}\n🔗 یوزرنیم: {handle}\n📱 تلفن تأییدشده: {u["phone"] if u and u["phone"] else "ندارد"}\n'
+             f'🛡 سطح احراز: {u["kyc_level"] if u else 0}\n💰 مبلغ: {amount:,.0f} ریال\n🏧 شماره شبا: {sheba}\n'
+             f'⚠️ پرداخت خودکار نیست؛ ابتدا اطلاعات را بررسی و سپس انتقال بانکی را دستی انجام دهید.\n🕓 زمان: {now()}')
     for admin_id in config.admin_ids:
-        await m.bot.send_message(admin_id,f'درخواست برداشت #{oid}\nکاربر: {m.from_user.id}\nمبلغ: {amount:,.0f} ریال\nشبا: {sheba}\nپرداخت خودکار نیست؛ پس از بررسی دستی تأیید کنید.',reply_markup=admin_order(oid))
+        await m.bot.send_message(admin_id,summary,reply_markup=admin_order(oid))

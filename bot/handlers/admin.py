@@ -77,6 +77,12 @@ async def toggle(m,db,config):
     col='buy_enabled' if side=='buy' else 'sell_enabled'
     await db.execute(f"UPDATE prices SET {col}=? WHERE symbol=?",(value,symbol)); await m.answer("تنظیم شد.")
 
+@router.message(Command('buttonemoji'))
+async def set_global_inline_emoji(m,state,db,config):
+    if not allowed(m.from_user.id,config): return
+    await state.set_state(Flow.admin_input); await state.update_data(panel_action='inline_button_emoji')
+    await m.answer('یک پیام متنی بفرست که داخلش خود Custom Emoji تلگرام باشد. شناسه‌ی entity خودکار برای آیکن همه‌ی دکمه‌های داخل پیام ذخیره می‌شود؛ ایموجی Unicode عادی کافی نیست.')
+
 @router.message(Command("setting"))
 async def setting(m,db,config):
     if not allowed(m.from_user.id,config): return
