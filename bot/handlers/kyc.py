@@ -19,15 +19,16 @@ def kyc2_button():
 def review_buttons(request_id):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تأیید سطح ۲',callback_data=f'kyc:approve:{request_id}'),InlineKeyboardButton(text='❌ رد درخواست',callback_data=f'kyc:reject:{request_id}')]])
 
-async def deliver_kyc_photo(bot,admin_ids,photo_id,caption,request_id):
+async def notify_kyc_admins(bot,admin_ids,request_id):
     sent=0; failed=[]
+    text=f'درخواست احراز سطح ۲ #{request_id} ثبت شده است. برای دیدن فهرست، عکس مدرک و بررسی آن وارد /admin ← احراز هویت شوید.'
     for admin_id in admin_ids:
         try:
-            await bot.send_photo(admin_id,photo_id,caption=caption,reply_markup=review_buttons(request_id))
+            await bot.send_message(admin_id,text)
             sent+=1
         except Exception:
             failed.append(admin_id)
-            log.exception('KYC delivery failed for admin_id=%s request_id=%s',admin_id,request_id)
+            log.exception('KYC notification failed for admin_id=%s request_id=%s',admin_id,request_id)
     return sent,failed
 
 async def show_onboarding(message,db,user_id):
@@ -117,10 +118,10 @@ async def receive_card_last4(m,state,db,config):
     if not request_id:
         await state.clear(); return await m.answer('یک درخواست سطح ۲ شما از قبل در انتظار بررسی است.')
     await db.execute('UPDATE users SET bank_cardholder_name=?,bank_card_last4=? WHERE id=?',(name,last4,m.from_user.id))
+    # Keep only Telegram's opaque file reference; image bytes are never written to DB or disk.
+    await db.execute('UPDATE kyc_requests SET photo_file_id=? WHERE id=?',(photo_id,request_id))
     admin_ids=await recipients(db,config,'kyc')
-    caption=(f'درخواست احراز سطح ۲ #{request_id}\nکاربر: {m.from_user.id}\nشماره تأییدشده: {u["phone"]}\n'
-             f'نام دارنده کارت: {name}\n۴ رقم آخر کارت: {last4}\nتصویر باید شماره کامل، CVV2 و تاریخ انقضا را پوشانده داشته باشد.')
-    sent,failed=await deliver_kyc_photo(m.bot,admin_ids,photo_id,caption,request_id)
+    sent,failed=await notify_kyc_admins(m.bot,admin_ids,request_id)
     await state.clear()
     if sent:
         await m.answer(f'درخواست سطح ۲ #{request_id} برای {sent} ادمین ارسال شد. نام دارنده و ۴ رقم آخر نگه‌داری می‌شوند؛ شماره کامل کارت ذخیره نمی‌شود.')
@@ -139,7 +140,7 @@ async def review_level2(c,db,config,state):
     approved=action=='approve'
     if not approved:
         await state.set_state(Flow.kyc_reject_reason)
-        await state.update_data(kyc_request_id=request_id)
+        await state.update_data(kyc_request_id=request_id,kyc_detail_message_id=c.message.message_id if c.message else None,kyc_detail_chat_id=c.message.chat.id if c.message else None)
         await c.message.answer(f'دلیل رد درخواست احراز #{request_id} را بنویس تا برای کاربر ارسال شود. برای لغو /cancel را بزن.')
         await c.answer('لطفاً دلیل را ارسال کن.')
         return
@@ -148,6 +149,9 @@ async def review_level2(c,db,config,state):
     status='تأیید شد؛ سطح ۲ فعال شد. انتقال وجه همچنان دستی است و ربات تراکنش بانکی خودکار انجام نمی‌دهد.' if approved else 'رد شد. شماره کامل کارت/CVV را ارسال نکن؛ برای راهنمایی با پشتیبانی تماس بگیر.'
     try: await c.bot.send_message(row['user_id'],f'نتیجه درخواست احراز سطح ۲ #{request_id}: {status}')
     except Exception: pass
-    try: await c.message.edit_reply_markup(reply_markup=None)
+    try: await c.message.delete()
     except Exception: pass
+    from bot.services.kyc_queue import refresh_queue_message
+    await refresh_queue_message(c.bot,db,state)
+    await state.clear()
     await c.answer('سطح ۲ تأیید شد.' if approved else 'درخواست رد شد.')

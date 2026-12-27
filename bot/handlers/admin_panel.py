@@ -8,6 +8,7 @@ from bot.states import Flow
 from bot.services.emoji import strip_custom_emoji_fallback,entities_json
 from bot.services.menu_layout import get_layout,save_layout,place
 from bot.services.admin_access import is_allowed,staff_permissions,PERMISSIONS
+from bot.services.kyc_queue import pending_kyc,queue_keyboard
 
 log=logging.getLogger(__name__); router=Router()
 async def is_admin(uid,cfg,db,permission='all'): return await is_allowed(uid,cfg,db,permission)
@@ -41,7 +42,7 @@ async def show_home(m,db,config,user_id):
 @router.callback_query(F.data.startswith('ap:'))
 async def panel_actions(c,db,config,state):
     parts=c.data.split(':'); action=parts[1]
-    permission=('home' if action in ('home','cancel') else 'tickets' if action in ('tickets','ticket') else 'kyc' if action=='kyc' else 'users' if action in ('stats','users','userdelta','userblock') else 'wallet' if action in ('cards','orders') else 'catalog' if action in ('prices','products','item','setdesc','setoverride','setmarkup','setfee','clearoverride','togglebuy','togglesell') else 'settings' if action in ('settings','menu','menubtn','menutoggle','menulabel','menucolor','colorset','layoutpick','layoutset','edit','emoji_help','ordertexts','ordertext','orderbutton') else 'broadcast' if action=='broadcast' else 'all')
+    permission=('home' if action in ('home','cancel') else 'tickets' if action in ('tickets','ticket') else 'kyc' if action in ('kyc','kycitem') else 'users' if action in ('stats','users','userdelta','userblock') else 'wallet' if action in ('cards','orders') else 'catalog' if action in ('prices','products','item','setdesc','setoverride','setmarkup','setfee','clearoverride','togglebuy','togglesell') else 'settings' if action in ('settings','menu','menubtn','menutoggle','menulabel','menucolor','colorset','layoutpick','layoutset','edit','emoji_help','ordertexts','ordertext','orderbutton') else 'broadcast' if action=='broadcast' else 'all')
     permitted=await is_admin(c.from_user.id,config,db,permission)
     if not permitted: return await c.answer('دسترسی ندارید',show_alert=True)
     if action.startswith('staff') and c.from_user.id not in config.admin_ids:
@@ -53,14 +54,34 @@ async def panel_actions(c,db,config,state):
         fx=await db.price('USD_IRR')
         await c.message.answer(f"آمار: کاربران {s['users']} | سفارش در انتظار {s['pending']} | تیکت باز {s['tickets']}\nگردش دفترکل: {s['volume']:,.0f} ریال\nنرخ بازار USDT/IRR: {((fx or {}).get('override') or (fx or {}).get('price') or 0):,.0f} ریال",reply_markup=back())
     elif action=='kyc':
-        rows=await db.fetchall("SELECT k.id,k.user_id,k.created_at,u.full_name,u.username,u.bank_cardholder_name,u.bank_card_last4 FROM kyc_requests k JOIN users u ON u.id=k.user_id WHERE k.status='pending' ORDER BY k.id DESC LIMIT 30")
+        rows=await pending_kyc(db)
+        if not rows:
+            sent=await c.message.answer('درخواست احرازِ در انتظار بررسی وجود ندارد.',reply_markup=queue_keyboard(rows))
+        else:
+            sent=await c.message.answer('درخواست‌های احراز در انتظار بررسی؛ برای دیدن عکس و جزئیات روی نام کاربر بزن:',reply_markup=queue_keyboard(rows))
+        await state.update_data(kyc_list_message_id=sent.message_id,kyc_list_chat_id=sent.chat.id)
+    elif action=='kycitem':
+        try: request_id=int(parts[2])
+        except (IndexError,ValueError): return await c.answer('درخواست نامعتبر است.',show_alert=True)
+        row=await db.fetchone("SELECT k.id,k.user_id,k.photo_file_id,u.full_name,u.username,u.phone,u.bank_cardholder_name,u.bank_card_last4 FROM kyc_requests k JOIN users u ON u.id=k.user_id WHERE k.id=? AND k.status='pending'",(request_id,))
+        if not row:
+            await c.answer('این درخواست قبلاً بررسی شده یا دیگر در صف نیست.',show_alert=True)
+            from bot.services.kyc_queue import refresh_queue_message
+            await refresh_queue_message(c.bot,db,state)
+            return
+        caption=(f"احراز سطح ۲ #{row['id']}\nنام: {row['full_name']}\nیوزرنیم: @{row['username'] or 'ندارد'}\n"
+                 f"شناسه کاربر: {row['user_id']}\nتلفن تأییدشده: {row['phone'] or 'ثبت نشده'}\n"
+                 f"نام دارنده کارت: {row['bank_cardholder_name'] or 'ثبت نشده'}\n۴ رقم آخر کارت: {row['bank_card_last4'] or 'ندارد'}")
         from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
-        if not rows: await c.message.answer('درخواست احراز در انتظار نیست.',reply_markup=back())
-        for row in rows:
-            text=(f"احراز #{row['id']} · {row['full_name']} · @{row['username'] or 'ندارد'}\n"
-                  f"دارنده کارت: {row['bank_cardholder_name'] or 'ثبت نشده'} · ۴ رقم آخر: {row['bank_card_last4'] or 'ندارد'}")
-            kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تأیید',callback_data=f"kyc:approve:{row['id']}"),InlineKeyboardButton(text='❌ رد با دلیل',callback_data=f"kyc:reject:{row['id']}")]])
-            await c.message.answer(text,reply_markup=kb)
+        from bot.handlers.kyc import review_buttons
+        if row['photo_file_id']:
+            try: await c.message.answer_photo(row['photo_file_id'],caption=caption,reply_markup=review_buttons(request_id))
+            except Exception:
+                log.exception('Cannot retrieve KYC image reference for request %s',request_id)
+                await c.message.answer(caption+'\n\nعکس در دسترس نیست؛ از کاربر بخواه درخواست را دوباره ثبت کند.',reply_markup=review_buttons(request_id))
+        else:
+            await c.message.answer(caption+'\n\nاین درخواست قدیمی است و شناسه عکس آن ذخیره نشده؛ برای مشاهده مدرک درخواست را مجدداً ارسال کنید.',reply_markup=review_buttons(request_id))
+        await c.answer()
     elif action=='orders':
         perms=await staff_permissions(db,c.from_user.id)
         if c.from_user.id in config.admin_ids or 'all' in perms: condition=''

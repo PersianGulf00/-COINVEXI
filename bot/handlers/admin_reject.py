@@ -5,6 +5,7 @@ from aiogram.types import Message
 from bot.database.db import now
 from bot.states import Flow
 from bot.services.admin_access import is_allowed
+from bot.services.kyc_queue import refresh_queue_message
 log=logging.getLogger(__name__)
 router=Router()
 @router.message(Command('cancel'), Flow.admin_reject)
@@ -12,7 +13,10 @@ async def cancel(m,state): await state.clear(); await m.answer('رد سفارش 
 
 @router.message(Command('cancel'),Flow.kyc_reject_reason)
 async def cancel_kyc_reject(m,state):
-    await state.clear(); await m.answer('رد درخواست احراز لغو شد؛ درخواست همچنان در انتظار بررسی است.')
+    data=await state.get_data(); keep={k:data[k] for k in ('kyc_list_message_id','kyc_list_chat_id') if k in data}
+    await state.clear()
+    if keep: await state.update_data(**keep)
+    await m.answer('رد درخواست احراز لغو شد؛ درخواست همچنان در انتظار بررسی است.')
 
 @router.message(Flow.kyc_reject_reason,lambda m:not (m.text or '').startswith('/'))
 async def kyc_reject_reason(m,state,db,config):
@@ -22,8 +26,15 @@ async def kyc_reject_reason(m,state,db,config):
     if len(reason)>1000: return await m.answer('دلیل رد حداکثر ۱۰۰۰ نویسه باشد.')
     data=await state.get_data(); request_id=int(data['kyc_request_id'])
     row=await db.review_kyc_request(request_id,m.from_user.id,False,reason)
+    if not row:
+        await refresh_queue_message(m.bot,db,state); await state.clear()
+        return await m.answer('درخواست دیگر در انتظار بررسی نیست.')
+    detail_id=data.get('kyc_detail_message_id'); detail_chat=data.get('kyc_detail_chat_id')
+    if detail_id and detail_chat:
+        try: await m.bot.delete_message(detail_chat,detail_id)
+        except Exception: log.exception('حذف پیام بررسی احراز از پنل ناموفق بود')
+    await refresh_queue_message(m.bot,db,state)
     await state.clear()
-    if not row: return await m.answer('درخواست دیگر در انتظار بررسی نیست.')
     try: await m.bot.send_message(row['user_id'],f'درخواست احراز سطح ۲ #{request_id} رد شد. دلیل: {reason}')
     except Exception: log.exception('ارسال دلیل رد احراز برای کاربر ناموفق بود')
     await m.answer(f'درخواست احراز #{request_id} رد شد و دلیل برای کاربر ارسال شد.')
