@@ -8,6 +8,24 @@ log=logging.getLogger(__name__)
 router=Router()
 @router.message(Command('cancel'), Flow.admin_reject)
 async def cancel(m,state): await state.clear(); await m.answer('رد سفارش لغو شد؛ از دکمه‌ها دوباره اقدام کنید.')
+
+@router.message(Command('cancel'),Flow.kyc_reject_reason)
+async def cancel_kyc_reject(m,state):
+    await state.clear(); await m.answer('رد درخواست احراز لغو شد؛ درخواست همچنان در انتظار بررسی است.')
+
+@router.message(Flow.kyc_reject_reason,lambda m:not (m.text or '').startswith('/'))
+async def kyc_reject_reason(m,state,db,config):
+    if m.from_user.id not in config.admin_ids: return
+    reason=(m.text or '').strip()
+    if not reason: return await m.answer('دلیل رد را به‌صورت متن بنویس.')
+    if len(reason)>1000: return await m.answer('دلیل رد حداکثر ۱۰۰۰ نویسه باشد.')
+    data=await state.get_data(); request_id=int(data['kyc_request_id'])
+    row=await db.review_kyc_request(request_id,m.from_user.id,False,reason)
+    await state.clear()
+    if not row: return await m.answer('درخواست دیگر در انتظار بررسی نیست.')
+    try: await m.bot.send_message(row['user_id'],f'درخواست احراز سطح ۲ #{request_id} رد شد. دلیل: {reason}')
+    except Exception: log.exception('ارسال دلیل رد احراز برای کاربر ناموفق بود')
+    await m.answer(f'درخواست احراز #{request_id} رد شد و دلیل برای کاربر ارسال شد.')
 @router.message(Flow.admin_reject, lambda m: not (m.text or "").startswith("/"))
 async def reject_reason(m,state,db,config):
     if m.from_user.id not in config.admin_ids: return

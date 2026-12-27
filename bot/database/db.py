@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id 
 CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ticket_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL REFERENCES tickets(id), sender_id INTEGER NOT NULL, body TEXT, file_id TEXT, file_type TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS kyc_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id),status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_by INTEGER,reviewed_at TEXT);
+CREATE TABLE IF NOT EXISTS kyc_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id),status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_by INTEGER,reviewed_at TEXT,reason TEXT);
 CREATE TABLE IF NOT EXISTS payment_cards(id INTEGER PRIMARY KEY AUTOINCREMENT,card_number TEXT NOT NULL,holder_name TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_kyc_one_pending ON kyc_requests(user_id) WHERE status='pending';
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
@@ -29,6 +29,8 @@ class Database:
             user_columns={r[1] for r in await (await db.execute("PRAGMA table_info(users)")).fetchall()}
             for column,definition in (("rules_accepted","INTEGER NOT NULL DEFAULT 0"),("phone","TEXT"),("kyc_level","INTEGER NOT NULL DEFAULT 0"),("ton_balance","REAL NOT NULL DEFAULT 0 CHECK(ton_balance>=0)")):
                 if column not in user_columns: await db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+            kyc_columns={r[1] for r in await (await db.execute("PRAGMA table_info(kyc_requests)")).fetchall()}
+            if 'reason' not in kyc_columns: await db.execute('ALTER TABLE kyc_requests ADD COLUMN reason TEXT')
             await db.commit()
             columns={r[1] for r in await (await db.execute("PRAGMA table_info(prices)")).fetchall()}
             if "base_usd" not in columns:
@@ -65,13 +67,13 @@ class Database:
             if pending: await db.rollback(); return None
             cur=await db.execute("INSERT INTO kyc_requests(user_id,status,created_at) VALUES(?,'pending',?)",(user_id,now()))
             await db.commit(); return cur.lastrowid
-    async def review_kyc_request(self, request_id, admin_id, approved):
+    async def review_kyc_request(self, request_id, admin_id, approved, reason=''):
         async with aiosqlite.connect(self.path) as db:
             db.row_factory=aiosqlite.Row; await db.execute("BEGIN IMMEDIATE")
             row=await (await db.execute("SELECT * FROM kyc_requests WHERE id=? AND status='pending'",(request_id,))).fetchone()
             if not row: await db.rollback(); return None
             status='approved' if approved else 'rejected'
-            await db.execute("UPDATE kyc_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending'",(status,admin_id,now(),request_id))
+            await db.execute("UPDATE kyc_requests SET status=?,reviewed_by=?,reviewed_at=?,reason=? WHERE id=? AND status='pending'",(status,admin_id,now(),reason,request_id))
             if approved: await db.execute("UPDATE users SET kyc_level=2 WHERE id=?",(row['user_id'],))
             await db.commit(); return dict(row)
     async def register_user(self, user):

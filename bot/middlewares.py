@@ -4,7 +4,7 @@ from aiogram.client.session.middlewares.base import BaseRequestMiddleware
 from aiogram.exceptions import TelegramBadRequest
 import logging
 from bot.keyboards.common import menu
-from bot.handlers.kyc import contact_keyboard
+from bot.handlers.kyc import contact_keyboard,kyc2_button
 from bot.filters.menu import DEFAULTS
 
 log=logging.getLogger(__name__)
@@ -41,15 +41,15 @@ class KycGateMiddleware(BaseMiddleware):
             user_level=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(user.id,))
             if user_level and int(user_level['kyc_level'] or 0)<2:
                 state=data.get('state'); current=await state.get_state() if state else None
-                if current and any(part in current for part in ('topup','topup_receipt')):
+                if current and any(part in current for part in ('topup','topup_receipt','kyc_photo')):
                     return await handler(event,data)
                 if event.text and event.text.startswith(('/rules','/help')):
                     return await handler(event,data)
-                wallet_label=DEFAULTS['wallet']
-                saved=await db.fetchone("SELECT value FROM settings WHERE key='menu_wallet_label'")
-                if event.text==(saved['value'] if saved and saved['value'] else wallet_label):
-                    return await handler(event,data)
-                await event.answer('در سطح ۱ فقط درخواست شارژ ریالی فعال است. سایر خدمات پس از تأیید سطح ۲ فعال می‌شوند.')
+                for menu_key in ('wallet','account'):
+                    saved=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{menu_key}_label',))
+                    label=saved['value'] if saved and saved['value'] else DEFAULTS[menu_key]
+                    if event.text==label: return await handler(event,data)
+                await event.answer('این بخش پس از احراز سطح ۲ فعال می‌شود. برای شروع درخواست احراز، دکمه‌ی زیر را بزن:',reply_markup=kyc2_button())
                 return None
             return await handler(event,data)
         if isinstance(event,CallbackQuery):
@@ -60,7 +60,9 @@ class KycGateMiddleware(BaseMiddleware):
                 await event.answer('ابتدا شماره تماس ایرانی را تأیید کنید.',show_alert=True); return None
             user_level=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(user.id,))
             if user_level and int(user_level['kyc_level'] or 0)<2 and event.data not in ('topup','kyc:level2') and not event.data.startswith('topup:'):
-                await event.answer('در سطح ۱ فقط شارژ ریالی فعال است. سایر خدمات با تأیید سطح ۲ در دسترس می‌شوند.',show_alert=True)
+                if event.message:
+                    await event.message.answer('این بخش پس از احراز سطح ۲ فعال می‌شود. برای شروع درخواست احراز، دکمه‌ی زیر را بزن:',reply_markup=kyc2_button())
+                await event.answer('احراز سطح ۲ لازم است.',show_alert=True)
                 return None
             return await handler(event,data)
         return await handler(event,data)

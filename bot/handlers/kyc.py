@@ -92,14 +92,20 @@ async def receive_level2_photo(m,state,db,config):
             return
 
 @router.callback_query(F.data.startswith('kyc:approve:') | F.data.startswith('kyc:reject:'))
-async def review_level2(c,db,config):
+async def review_level2(c,db,config,state):
     if c.from_user.id not in config.admin_ids:
         return await c.answer('دسترسی ندارید.',show_alert=True)
     action,raw_id=c.data.split(':')[1:]
     try: request_id=int(raw_id)
     except ValueError: return await c.answer('درخواست نامعتبر است.',show_alert=True)
     approved=action=='approve'
-    row=await db.review_kyc_request(request_id,c.from_user.id,approved)
+    if not approved:
+        await state.set_state(Flow.kyc_reject_reason)
+        await state.update_data(kyc_request_id=request_id)
+        await c.message.answer(f'دلیل رد درخواست احراز #{request_id} را بنویس تا برای کاربر ارسال شود. برای لغو /cancel را بزن.')
+        await c.answer('لطفاً دلیل را ارسال کن.')
+        return
+    row=await db.review_kyc_request(request_id,c.from_user.id,True)
     if not row: return await c.answer('درخواست قبلاً بررسی شده یا وجود ندارد.',show_alert=True)
     status='تأیید شد؛ سطح ۲ فعال شد. انتقال وجه همچنان دستی است و ربات تراکنش بانکی خودکار انجام نمی‌دهد.' if approved else 'رد شد. شماره کامل کارت/CVV را ارسال نکن؛ برای راهنمایی با پشتیبانی تماس بگیر.'
     try: await c.bot.send_message(row['user_id'],f'نتیجه درخواست احراز سطح ۲ #{request_id}: {status}')
