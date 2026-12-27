@@ -102,14 +102,20 @@ async def quantity(m,state,db):
 
 async def submit_order(message,user_id,state,db,config,data,method,details,receipt=None):
     user=await db.fetchone('SELECT full_name,username,phone,kyc_level,balance,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
-    if method=='wallet' and (not user or int(user['kyc_level'] or 0)<2):
-        await message.answer('پرداخت با کیف پول فقط برای حساب‌های احرازشده سطح ۲ فعال است.')
-        return
-    if method=='wallet' and float(user['balance'] or 0)<float(data['total']):
-        await message.answer(f"موجودی کیف پول کافی نیست. موجودی شما {float(user['balance'] or 0):,.0f} ریال است و مبلغ سفارش {float(data['total']):,.0f} ریال.")
-        return
-    oid=await db.create_order(user_id,'purchase',data['item'],data['quantity'],data['unit'],data['total'],method,details)
-    await message.answer(f'✅ سفارش #{oid} ثبت شد و در صف بررسی و آماده‌سازی قرار گرفت. پس از شروع رسیدگی، نتیجه به شما اطلاع داده می‌شود.')
+    if method=='wallet':
+        oid=await db.create_wallet_purchase(user_id,data['item'],data['quantity'],data['unit'],data['total'],details)
+        if oid=='kyc':
+            await message.answer('پرداخت با کیف پول فقط برای حساب‌های احرازشده سطح ۲ فعال است.')
+            return None
+        if oid=='balance':
+            await message.answer(f"موجودی کیف پول کافی نیست. موجودی شما {float((user or {}).get('balance') or 0):,.0f} ریال است و مبلغ سفارش {float(data['total']):,.0f} ریال.")
+            return None
+    else:
+        oid=await db.create_order(user_id,'purchase',data['item'],data['quantity'],data['unit'],data['total'],method,details)
+    if method=='wallet':
+        await message.answer(f'✅ سفارش #{oid} ثبت شد؛ مبلغ {float(data["total"]):,.0f} ریال از کیف پول کسر شد و سفارش در صف بررسی و آماده‌سازی قرار گرفت. در صورت رد سفارش، مبلغ به کیف پول برمی‌گردد.')
+    else:
+        await message.answer(f'✅ سفارش #{oid} ثبت شد و در صف بررسی و آماده‌سازی قرار گرفت. پس از شروع رسیدگی، نتیجه به شما اطلاع داده می‌شود.')
     await state.clear()
     names={'STARS':'تلگرام استارز','PREMIUM_3M':'تلگرام پرمیوم ۳ماهه','PREMIUM_6M':'تلگرام پرمیوم ۶ماهه','PREMIUM_12M':'تلگرام پرمیوم ۱۲ماهه','TON':'TON','TRX':'TRX'}
     buyer=user['full_name'] if user else str(user_id)
@@ -139,8 +145,9 @@ async def choose_payment(c,state,db,config):
     if not data.get('item') or not data.get('total'):
         await c.answer('مرحله سفارش منقضی شده؛ دوباره محصول را انتخاب کن.',show_alert=True); return
     if c.data=='orderpay:wallet':
-        await submit_order(c.message,c.from_user.id,state,db,config,data,'wallet','پرداخت از کیف پول')
-        return await c.answer('سفارش ثبت شد')
+        oid=await submit_order(c.message,c.from_user.id,state,db,config,data,'wallet','پرداخت از کیف پول')
+        if not oid: return await c.answer('سفارش ثبت نشد؛ پیام ربات را بررسی کنید.',show_alert=True)
+        return await c.answer('سفارش ثبت شد؛ مبلغ از کیف پول کسر شد.')
     card=await db.fetchone('SELECT card_number,holder_name FROM payment_cards WHERE active=1 ORDER BY id DESC LIMIT 1')
     if not card: return await c.answer('کارت پرداخت هنوز در پنل وب ثبت و فعال نشده است.',show_alert=True)
     await state.set_state(Flow.order_receipt)

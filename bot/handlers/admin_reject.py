@@ -51,7 +51,7 @@ async def reject_reason(m,state,db,config):
     else: result=None
     await state.clear()
     if not result: return await m.answer('رد سفارش انجام نشد؛ احتمالاً قبلاً بررسی شده است.')
-    refund=' مبلغ رزروشده به کیف پولت برگشت.' if row['kind']=='withdrawal' else (' مقدار TON رزروشده به موجودی برگشت.' if row['kind']=='crypto_withdrawal' else '')
+    refund=(' مبلغ رزروشده به کیف پولت برگشت.' if row['kind']=='withdrawal' else (' مقدار TON رزروشده به موجودی برگشت.' if row['kind']=='crypto_withdrawal' else (' مبلغ کسرشده از کیف پول به موجودی‌ات برگشت.' if row['kind']=='purchase' and row['payment_method']=='wallet' and row.get('wallet_reserved') else '')))
     try: await m.bot.send_message(row['user_id'],f'درخواست #{oid} رد شد.{refund} دلیل: {reason}')
     except Exception: log.exception('ارسال اعلان رد سفارش ناموفق بود')
     await m.answer(f'سفارش #{oid} با دلیل ثبت‌شده رد شد.')
