@@ -29,6 +29,8 @@ SUPPORT_USERNAME="${SUPPORT_USERNAME:-$(read_env_value SUPPORT_USERNAME)}"
 WEB_ADMIN_PASSWORD="${WEB_ADMIN_PASSWORD:-$(read_env_value WEB_ADMIN_PASSWORD)}"
 WEB_ADMIN_SECRET="${WEB_ADMIN_SECRET:-$(read_env_value WEB_ADMIN_SECRET)}"
 WEB_ADMIN_PORT="${WEB_ADMIN_PORT:-$(read_env_value WEB_ADMIN_PORT)}"
+DOMAIN="${DOMAIN:-vortexnett.shop}"
+TLS_EMAIL="${TLS_EMAIL:-}"
 if [[ -z "$BOT_TOKEN" ]]; then read -rp "Telegram Bot Token: " BOT_TOKEN </dev/tty; fi
 [[ -n "$BOT_TOKEN" ]] || { echo "توکن خالی است." >&2; exit 1; }
 if [[ -z "$ADMIN_IDS" ]]; then read -rp "شناسه عددی ادمین‌ها (با کاما جدا): " ADMIN_IDS </dev/tty; fi
@@ -38,12 +40,15 @@ if [[ -z "$WEB_ADMIN_PASSWORD" ]]; then
   read -rsp "رمز اختصاصی پنل وب (حداقل ۱۴ نویسه): " WEB_ADMIN_PASSWORD </dev/tty; echo
 fi
 [[ ${#WEB_ADMIN_PASSWORD} -ge 14 ]] || { echo "رمز پنل باید حداقل ۱۴ نویسه باشد." >&2; exit 1; }
-WEB_ADMIN_SECRET="${WEB_ADMIN_SECRET:-$(openssl rand -hex 32)}"
 WEB_ADMIN_PORT="${WEB_ADMIN_PORT:-8080}"
 [[ "$WEB_ADMIN_PORT" =~ ^[0-9]+$ ]] && (( WEB_ADMIN_PORT >= 1024 && WEB_ADMIN_PORT <= 65535 )) || { echo "پورت پنل نامعتبر است." >&2; exit 1; }
+[[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "دامنه نامعتبر است." >&2; exit 1; }
+if [[ -z "$TLS_EMAIL" ]]; then read -rp "ایمیل برای گواهی HTTPS (Let's Encrypt): " TLS_EMAIL </dev/tty; fi
+[[ "$TLS_EMAIL" == *@*.* ]] || { echo "ایمیل HTTPS نامعتبر است." >&2; exit 1; }
 
 apt-get update
-apt-get install -y "$PYTHON_BIN" python3-venv python3-pip ca-certificates openssl
+apt-get install -y "$PYTHON_BIN" python3-venv python3-pip ca-certificates openssl nginx certbot python3-certbot-nginx
+WEB_ADMIN_SECRET="${WEB_ADMIN_SECRET:-$(openssl rand -hex 32)}"
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then useradd --system --home-dir "$INSTALL_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"; fi
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTALL_DIR" "$INSTALL_DIR/data"
 
@@ -119,6 +124,42 @@ EOF
 systemctl daemon-reload
 systemctl enable --now "${APP_NAME}.service" "${APP_NAME}-web.service"
 systemctl restart "${APP_NAME}.service" "${APP_NAME}-web.service"
+
+# Configure the requested public domain and reverse proxy; the application port stays private.
+install -d /etc/nginx/sites-available /etc/nginx/sites-enabled
+cat > "/etc/nginx/sites-available/${DOMAIN}" <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+    client_max_body_size 1m;
+    location / {
+        proxy_pass http://127.0.0.1:${WEB_ADMIN_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 30s;
+    }
+}
+EOF
+ln -sfn "/etc/nginx/sites-available/${DOMAIN}" "/etc/nginx/sites-enabled/${DOMAIN}"
+rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl enable --now nginx
+systemctl reload nginx
+
+# Keep SSH reachable, expose HTTP/S to the ACME challenge and deny direct app-port access when UFW is active.
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+  ufw allow OpenSSH >/dev/null || true
+  ufw allow 'Nginx Full' >/dev/null
+  ufw deny "${WEB_ADMIN_PORT}/tcp" >/dev/null || true
+fi
+# DNS for the domain must already resolve to this server before certificate issuance.
+certbot --nginx --non-interactive --agree-tos --email "$TLS_EMAIL" --redirect -d "$DOMAIN"
 echo
-systemctl --no-pager --full status "${APP_NAME}.service" || true
-echo "نصب کامل شد. مشاهده لاگ: journalctl -u ${APP_NAME} -f"
+systemctl --no-pager --full status "${APP_NAME}.service" "${APP_NAME}-web.service" || true
+echo "نصب کامل شد: https://${DOMAIN}"
+echo "مشاهده لاگ ربات: journalctl -u ${APP_NAME} -f"
+echo "مشاهده لاگ پنل: journalctl -u ${APP_NAME}-web -f"
