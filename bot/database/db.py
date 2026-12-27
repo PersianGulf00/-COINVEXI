@@ -6,13 +6,15 @@ def now(): return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 SCHEMA = """
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0, rules_accepted INTEGER NOT NULL DEFAULT 0, phone TEXT, kyc_level INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS transactions(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, amount REAL NOT NULL, balance_after REAL NOT NULL, reference TEXT, reason TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prices(symbol TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, markup REAL NOT NULL DEFAULT 10, fee REAL NOT NULL DEFAULT 5, override REAL, buy_enabled INTEGER NOT NULL DEFAULT 1, sell_enabled INTEGER NOT NULL DEFAULT 1, base_usd REAL NOT NULL DEFAULT 0, base_ton REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, item TEXT NOT NULL, quantity REAL NOT NULL, unit_price REAL NOT NULL, total REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending', payment_method TEXT, details TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, admin_id INTEGER, reject_reason TEXT);
 CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ticket_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL REFERENCES tickets(id), sender_id INTEGER NOT NULL, body TEXT, file_id TEXT, file_type TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS kyc_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id),status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_by INTEGER,reviewed_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kyc_one_pending ON kyc_requests(user_id) WHERE status='pending';
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_tickets_user ON tickets(user_id);
 """
@@ -23,6 +25,10 @@ class Database:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         async with aiosqlite.connect(self.path) as db:
             await db.executescript(SCHEMA); await db.commit()
+            user_columns={r[1] for r in await (await db.execute("PRAGMA table_info(users)")).fetchall()}
+            for column,definition in (("rules_accepted","INTEGER NOT NULL DEFAULT 0"),("phone","TEXT"),("kyc_level","INTEGER NOT NULL DEFAULT 0")):
+                if column not in user_columns: await db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+            await db.commit()
             columns={r[1] for r in await (await db.execute("PRAGMA table_info(prices)")).fetchall()}
             if "base_usd" not in columns:
                 await db.execute("ALTER TABLE prices ADD COLUMN base_usd REAL NOT NULL DEFAULT 0")
@@ -51,8 +57,48 @@ class Database:
         async with aiosqlite.connect(self.path) as db:
             db.row_factory=aiosqlite.Row
             cur=await db.execute(sql,params); return [dict(x) for x in await cur.fetchall()]
+    async def create_kyc_request(self, user_id):
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            pending=await (await db.execute("SELECT id FROM kyc_requests WHERE user_id=? AND status='pending'",(user_id,))).fetchone()
+            if pending: await db.rollback(); return None
+            cur=await db.execute("INSERT INTO kyc_requests(user_id,status,created_at) VALUES(?,'pending',?)",(user_id,now()))
+            await db.commit(); return cur.lastrowid
+    async def review_kyc_request(self, request_id, admin_id, approved):
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory=aiosqlite.Row; await db.execute("BEGIN IMMEDIATE")
+            row=await (await db.execute("SELECT * FROM kyc_requests WHERE id=? AND status='pending'",(request_id,))).fetchone()
+            if not row: await db.rollback(); return None
+            status='approved' if approved else 'rejected'
+            await db.execute("UPDATE kyc_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='pending'",(status,admin_id,now(),request_id))
+            if approved: await db.execute("UPDATE users SET kyc_level=2 WHERE id=?",(row['user_id'],))
+            await db.commit(); return dict(row)
     async def register_user(self, user):
         await self.execute("INSERT INTO users(id,username,full_name,created_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name", (user.id,user.username,user.full_name or "",now()))
+    async def request_withdrawal(self, uid, amount, sheba):
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory=aiosqlite.Row; await db.execute("BEGIN IMMEDIATE")
+            user=await (await db.execute("SELECT balance,kyc_level FROM users WHERE id=?",(uid,))).fetchone()
+            if not user or user['kyc_level']<2: await db.rollback(); return 'kyc'
+            if amount<=0 or user['balance']<amount: await db.rollback(); return 'balance'
+            balance=user['balance']-amount
+            await db.execute("UPDATE users SET balance=? WHERE id=?",(balance,uid))
+            cur=await db.execute("INSERT INTO orders(user_id,kind,item,quantity,unit_price,total,payment_method,details,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(uid,'withdrawal','bank_transfer',1,amount,amount,'manual',sheba,now(),now()))
+            oid=cur.lastrowid
+            await db.execute("INSERT INTO transactions(user_id,kind,amount,balance_after,reference,reason,created_at) VALUES(?,?,?,?,?,?,?)",(uid,'withdrawal_hold',-amount,balance,str(oid),'رزرو درخواست برداشت تا بررسی ادمین',now()))
+            await db.commit(); return oid
+    async def review_withdrawal(self, order_id, admin_id, approved, reason=''):
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory=aiosqlite.Row; await db.execute("BEGIN IMMEDIATE")
+            row=await (await db.execute("SELECT * FROM orders WHERE id=? AND kind='withdrawal' AND status='pending'",(order_id,))).fetchone()
+            if not row: await db.rollback(); return None
+            if not approved:
+                user=await (await db.execute("SELECT balance FROM users WHERE id=?",(row['user_id'],))).fetchone()
+                balance=user['balance']+row['total']
+                await db.execute("UPDATE users SET balance=? WHERE id=?",(balance,row['user_id']))
+                await db.execute("INSERT INTO transactions(user_id,kind,amount,balance_after,reference,reason,created_at) VALUES(?,?,?,?,?,?,?)",(row['user_id'],'withdrawal_release',row['total'],balance,str(order_id),reason or 'آزادسازی مبلغ درخواست ردشده',now()))
+            await db.execute("UPDATE orders SET status=?,admin_id=?,reject_reason=?,updated_at=? WHERE id=?",('approved' if approved else 'rejected',admin_id,reason,now(),order_id))
+            await db.commit(); return dict(row)
     async def create_order(self, uid, kind, item, qty, unit, total, method, details=""):
         cur=await self.execute("INSERT INTO orders(user_id,kind,item,quantity,unit_price,total,payment_method,details,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)", (uid,kind,item,qty,unit,total,method,details,now(),now())); return cur.lastrowid
     async def settle_wallet_order(self, order_id, admin_id, approved, reason=""):

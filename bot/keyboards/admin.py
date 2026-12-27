@@ -13,6 +13,7 @@ def settings():
     return InlineKeyboardMarkup(inline_keyboard=[
         [B(text="👋 پیام شروع",callback_data="ap:edit:welcome"),B(text="📜 قوانین",callback_data="ap:edit:rules")],
         [B(text="💳 اطلاعات پرداخت",callback_data="ap:edit:payment_info"),B(text="☎️ پشتیبانی",callback_data="ap:edit:support_username")],
+        [B(text="📝 متن پیام پشتیبانی",callback_data="ap:edit:support_message")],
         [B(text="🎞 ایموجی متحرک خودکار",callback_data="ap:emoji_help"),B(text="🗂 دکمه‌های منوی پایین",callback_data="ap:menu")],
         [B(text="⬅️ منوی اصلی",callback_data="ap:home")],
     ])

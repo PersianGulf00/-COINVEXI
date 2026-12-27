@@ -27,11 +27,12 @@ async def panel_actions(c,db,config,state):
         fx=await db.price('USD_IRR')
         await c.message.answer(f"آمار: کاربران {s['users']} | سفارش در انتظار {s['pending']} | تیکت باز {s['tickets']}\nگردش دفترکل: {s['volume']:,.0f} ریال\nنرخ بازار USDT/IRR: {((fx or {}).get('override') or (fx or {}).get('price') or 0):,.0f} ریال",reply_markup=back())
     elif action=='orders':
-        rows=await db.fetchall("SELECT id,user_id,kind,item,total,status FROM orders WHERE status='pending' ORDER BY id DESC LIMIT 15")
+        rows=await db.fetchall("SELECT id,user_id,kind,item,total,status,details FROM orders WHERE status='pending' ORDER BY id DESC LIMIT 15")
         if not rows: await c.message.answer('سفارش در انتظار نداریم.',reply_markup=back())
         for r in rows:
             from bot.keyboards.common import admin_order
-            await c.message.answer(f"#{r['id']} | {r['kind']} | {r['item']} | کاربر {r['user_id']}\nمبلغ: {r['total']:,.0f} ریال",reply_markup=admin_order(r['id']))
+            detail=f"\nشبا: {r['details']}" if r['kind']=='withdrawal' and r.get('details') else ''
+            await c.message.answer(f"#{r['id']} | {r['kind']} | {r['item']} | کاربر {r['user_id']}\nمبلغ: {r['total']:,.0f} ریال{detail}",reply_markup=admin_order(r['id']))
     elif action=='prices' or action=='products':
         rows=await db.fetchall("SELECT * FROM prices ORDER BY CASE WHEN symbol='USD_IRR' THEN 0 ELSE 1 END,symbol")
         await c.message.answer('قیمت‌ها بر حسب ریال. TON/TRX و USDT از API عمومی تبدیل؛ Stars و Premium از Fragment × نرخ TON:',reply_markup=product_list(rows))
@@ -193,7 +194,7 @@ async def admin_input(m,state,db,config):
         await m.answer('ویرایش دکمه‌های منو:',reply_markup=menu_editor(items))
     elif action=='setting':
         key=data['setting_key']
-        if key not in ('welcome','rules','payment_info','support_username'): return await m.answer('کلید تنظیمات مجاز نیست.')
+        if key not in ('welcome','rules','payment_info','support_username','support_message'): return await m.answer('کلید تنظیمات مجاز نیست.')
         await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,text))
         await state.clear(); await m.answer('تنظیم ذخیره شد.',reply_markup=settings())
     elif action=='user_search':

@@ -6,11 +6,15 @@ import logging
 from bot.keyboards.common import menu,products,premium as premium_keyboard,wallet as wallet_keyboard,ticket
 from bot.filters.menu import MenuButton
 from bot.states import Flow
+from bot.handlers.kyc import show_onboarding,kyc2_button
 router=Router()
 
 @router.message(CommandStart())
 async def start(m,db,state):
     await state.clear(); await db.register_user(m.from_user)
+    user=await db.fetchone('SELECT rules_accepted,phone FROM users WHERE id=?',(m.from_user.id,))
+    if not user or not user['rules_accepted'] or not user['phone']:
+        return await show_onboarding(m,db,m.from_user.id)
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
     welcome=setting['value'] if setting else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است."
     try:
@@ -19,10 +23,17 @@ async def start(m,db,state):
         logging.getLogger(__name__).exception('Premium emoji rejected by Telegram; retrying with plain keyboard/text')
         await m.answer(welcome,reply_markup=await menu(db,include_custom_emoji=False))
         await m.answer('ایموجی سفارشی در این ربات مجوز استفاده ندارد؛ عنوان و رنگ دکمه‌ها اعمال شد، اما آیکن متحرک را مالک Premium ربات باید فعال کند.')
+    user=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(m.from_user.id,))
+    if user and user['kyc_level']<2:
+        await m.answer('وضعیت شما: احراز سطح ۱؛ شارژ ریالی مجاز و برداشت غیرفعال است.',reply_markup=kyc2_button())
 
 @router.message(Command('cancel'))
 async def cancel_flow(m,state,db):
     await state.clear()
+    user=await db.fetchone('SELECT rules_accepted,phone FROM users WHERE id=?',(m.from_user.id,))
+    if not user or not user['rules_accepted'] or not user['phone']:
+        await m.answer('فرآیند لغو شد.')
+        return await show_onboarding(m,db,m.from_user.id)
     await m.answer('فرآیند لغو شد.',reply_markup=await menu(db))
 
 @router.message(MenuButton('services'))
@@ -42,9 +53,9 @@ async def stars(m): await m.answer('برای خرید استارز مقدار ر
 
 @router.message(MenuButton('account'))
 async def account(m,db):
-    user=await db.fetchone('SELECT balance,blocked FROM users WHERE id=?',(m.from_user.id,))
+    user=await db.fetchone('SELECT balance,blocked,kyc_level FROM users WHERE id=?',(m.from_user.id,))
     if not user: return await m.answer('برای ساخت حساب /start را بزنید.')
-    await m.answer(f"حساب کاربری\nشناسه: {m.from_user.id}\nموجودی: {user['balance']:,.0f} ریال\nوضعیت: {'مسدود' if user['blocked'] else 'فعال'}",reply_markup=wallet_keyboard())
+    await m.answer(f"حساب کاربری\nشناسه: {m.from_user.id}\nموجودی: {user['balance']:,.0f} ریال\nوضعیت: {'مسدود' if user['blocked'] else 'فعال'}",reply_markup=wallet_keyboard(user['kyc_level']))
 
 @router.message(MenuButton('mediator'))
 async def mediator(m):

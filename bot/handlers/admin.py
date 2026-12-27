@@ -81,7 +81,7 @@ async def toggle(m,db,config):
 async def setting(m,db,config):
     if not allowed(m.from_user.id,config): return
     try: _,key,value=m.text.split(maxsplit=2)
-    except ValueError: return await m.answer("/setting <support_username|welcome|rules|payment_info> <value>")
+    except ValueError: return await m.answer("/setting <support_username|support_message|welcome|rules|payment_info> <value>")
     await db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value)); await m.answer("تنظیم ذخیره شد.")
 
 @router.message(Command("reply"))
@@ -133,6 +133,7 @@ async def decide(c,db,config,state):
     approved=action=='yes'
     if row['kind']=='topup': result=await db.decide_topup(oid,c.from_user.id,approved)
     elif row['kind']=='purchase': result=await db.settle_wallet_order(oid,c.from_user.id,approved)
+    elif row['kind']=='withdrawal': result=await db.review_withdrawal(oid,c.from_user.id,approved)
     elif row['kind']=='sell':
         async with aiosqlite.connect(db.path) as conn:
             await conn.execute("BEGIN IMMEDIATE")
@@ -148,6 +149,7 @@ async def decide(c,db,config,state):
     if result == 'insufficient': return await c.answer('موجودی کیف پول کاربر کافی نیست؛ سفارش باز ماند.',show_alert=True)
     if not result: return await c.answer("عملیات انجام نشد",show_alert=True)
     status='تایید شد' if approved else 'رد شد'
-    try: await c.bot.send_message(row['user_id'],f"درخواست #{oid} {status}"+("؛ معادل سفارش به کیف پول افزوده شد." if approved and row['kind']=='sell' and row['payment_method']=='wallet' else ""))
+    note='؛ پرداخت بانکی فقط پس از اقدام دستی ادمین انجام می‌شود.' if approved and row['kind']=='withdrawal' else ("؛ معادل سفارش به کیف پول افزوده شد." if approved and row['kind']=='sell' and row['payment_method']=='wallet' else "")
+    try: await c.bot.send_message(row['user_id'],f"درخواست #{oid} {status}{note}")
     except Exception: log.exception("اعلان وضعیت سفارش ناموفق بود")
     await c.message.edit_reply_markup(reply_markup=None); await c.answer(status)

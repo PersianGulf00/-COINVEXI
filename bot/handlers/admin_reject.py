@@ -19,6 +19,7 @@ async def reject_reason(m,state,db,config):
         await state.clear(); return await m.answer('سفارش دیگر در انتظار بررسی نیست.')
     if row['kind']=='topup': result=await db.decide_topup(oid,m.from_user.id,False,reason)
     elif row['kind']=='purchase': result=await db.settle_wallet_order(oid,m.from_user.id,False,reason)
+    elif row['kind']=='withdrawal': result=await db.review_withdrawal(oid,m.from_user.id,False,reason)
     elif row['kind']=='sell':
         async with aiosqlite.connect(db.path) as conn:
             await conn.execute('BEGIN IMMEDIATE')

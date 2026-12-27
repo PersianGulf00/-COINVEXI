@@ -7,7 +7,8 @@ from bot.filters.menu import MenuButton
 router=Router()
 @router.message(MenuButton("support"))
 async def support(m,db,config):
-    await m.answer("پشتیبانی",reply_markup=ticket())
+    custom=await db.fetchone("SELECT value FROM settings WHERE key='support_message'")
+    await m.answer(custom['value'] if custom and custom['value'].strip() else "پشتیبانی",reply_markup=ticket())
     setting=await db.fetchone("SELECT value FROM settings WHERE key='support_username'")
     handle=setting['value'] if setting else config.support_username
     if handle:

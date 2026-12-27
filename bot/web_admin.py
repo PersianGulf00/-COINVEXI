@@ -84,10 +84,10 @@ def create_app(db, cfg):
         await db.execute('UPDATE prices SET markup=?,fee=?,override=?,buy_enabled=?,sell_enabled=? WHERE symbol=?',(markup,fee,override,int(buy),int(sell),symbol))
         return web.json_response({'ok':True})
     async def get_settings(req):
-        rows=await db.fetchall("SELECT key,value FROM settings WHERE key IN ('welcome','rules','payment_info','support_username')")
+        rows=await db.fetchall("SELECT key,value FROM settings WHERE key IN ('welcome','rules','payment_info','support_username','support_message')")
         return web.json_response({r['key']:r['value'] for r in rows})
     async def save_settings(req):
-        data=await req.json(); allowed={'welcome','rules','payment_info','support_username'}
+        data=await req.json(); allowed={'welcome','rules','payment_info','support_username','support_message'}
         for k,v in data.items():
             if k not in allowed or not isinstance(v,str) or len(v)>4000: return web.json_response({'error':'تنظیم نامعتبر است'},status=400)
         for k,v in data.items(): await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,v))
