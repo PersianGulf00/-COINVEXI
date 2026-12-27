@@ -21,6 +21,22 @@ if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then
 fi
 if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "دانلود پروژه کامل نشد؛ پوشه پروژه معتبر نیست." >&2; exit 1; fi
 
+# Non-interactive code-only upgrade. The existing .env and database are never replaced.
+if [[ "${1:-}" == "--update" ]]; then
+  [[ -f "$INSTALL_DIR/.env" ]] || { echo "نصب قبلی در $INSTALL_DIR پیدا نشد؛ برای نصب اولیه install.sh را بدون --update اجرا کنید." >&2; exit 1; }
+  [[ -d "$INSTALL_DIR/.venv" ]] || { echo "محیط مجازی نصب قبلی پیدا نشد: $INSTALL_DIR/.venv" >&2; exit 1; }
+  id "$SERVICE_USER" >/dev/null 2>&1 || { echo "کاربر سرویس پیدا نشد: $SERVICE_USER" >&2; exit 1; }
+  install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTALL_DIR" "$INSTALL_DIR/data"
+  tar --exclude='./.git' --exclude='./.env' --exclude='./.venv' --exclude='./venv' --exclude='./data' --exclude='./__pycache__' -cf - . | tar -xf - -C "$INSTALL_DIR"
+  chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR"
+  "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
+  systemctl restart "${APP_NAME}.service"
+  if systemctl list-unit-files "${APP_NAME}-web.service" --no-legend | grep -q .; then systemctl restart "${APP_NAME}-web.service"; fi
+  systemctl --no-pager --full status "${APP_NAME}.service"
+  echo "به‌روزرسانی کد کامل شد؛ فایل .env و دیتابیس حفظ شدند."
+  exit 0
+fi
+
 # Preserve existing credentials on upgrades: no token/admin re-entry after first install.
 read_env_value() {
   local key="$1" file="$INSTALL_DIR/.env"
