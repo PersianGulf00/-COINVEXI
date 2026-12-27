@@ -7,6 +7,7 @@ from bot.database.db import now
 from bot.services.admin_access import recipients
 from bot.services.pricing import round_to_thousand
 from bot.services.product_catalog import product_details,send_product_text
+from bot.services.order_prompts import send_prompt
 
 router=Router()
 
@@ -30,18 +31,22 @@ async def choose(c,state,db):
     unit=round_to_thousand(float(p['override'] if p['override'] is not None else p['price'])*(1+float(p['markup'])/100))
     info=await product_details(db,item)
     await state.update_data(item=item,unit=unit,profile_username=profile)
+    await send_prompt(c.message,db,'order_warning')
     if is_premium_item(item):
         await state.set_state(Flow.premium_recipient)
-        text=(f"{info['text']}\n\nاشتراک برای چه کسی است؟ «برای خودم» آیدی عددی همین حساب را خودکار ثبت می‌کند؛ برای شخص دیگر، گزینه‌ی واردکردن آیدی را بزن.")
-        await send_product_text(c.message,text,info['entities'],reply_markup=recipient_keyboard())
+        await send_product_text(c.message,info['text'],info['entities'])
+        await send_prompt(c.message,db,'premium_recipient',reply_markup=recipient_keyboard())
         await c.answer(); return
     if is_username_item(item):
         if not profile: return await c.answer('برای سفارش استارز ابتدا در تنظیمات تلگرام Username انتخاب کن.',show_alert=True)
         await state.set_state(Flow.order_username)
-        await send_product_text(c.message,info['text']+f'\n\nیوزرنیم خودت را بفرست: @{profile}. باید با پروفایل تلگرامت مطابقت داشته باشد.',info['entities'])
+        await send_product_text(c.message,info['text'],info['entities'])
+        await send_prompt(c.message,db,'order_quantity')
+        await c.message.answer(f'یوزرنیم خودت را بفرست: @{profile}. باید با پروفایل تلگرامت مطابقت داشته باشد.')
     else:
         await state.set_state(Flow.quantity)
-        await send_product_text(c.message,info['text']+'\n\nمقدار موردنظر را به‌صورت عددی بفرست.',info['entities'])
+        await send_product_text(c.message,info['text'],info['entities'])
+        await send_prompt(c.message,db,'order_quantity')
     await c.answer()
 
 async def premium_payment_prompt(message,user_id,state,db,target_id):
@@ -51,9 +56,7 @@ async def premium_payment_prompt(message,user_id,state,db,target_id):
     total=round_to_thousand(float(data['unit'])); data.update(target_user_id=int(target_id),quantity=1,total=total,premium_order=True)
     await state.update_data(**data); await state.set_state(Flow.order_receipt)
     item_name={'PREMIUM_3M':'۳ ماهه','PREMIUM_6M':'۶ ماهه','PREMIUM_12M':'۱۲ ماهه'}.get(data['item'],data['item'])
-    text=(f'🛒 سفارش تلگرام پرمیوم {item_name}\nشناسه مقصد: {target_id}\n\nمبلغ قابل پرداخت: {total:,.0f} ریال\n'
-          f'شماره کارت: {card["card_number"]}\nبه نام: {card["holder_name"]}\n\nپس از پرداخت، فقط عکس یا فایل رسید را همین‌جا ارسال کن.')
-    await message.answer(text,reply_markup=ReplyKeyboardRemove())
+    await send_prompt(message,db,'premium_payment',{'period':item_name,'target':target_id,'total':f'{total:,.0f}','card':card['card_number'],'holder':card['holder_name']},reply_markup=ReplyKeyboardRemove())
 
 @router.message(Flow.premium_recipient,F.text=='👤 برای خودم')
 async def premium_for_self(m,state,db):
@@ -79,7 +82,7 @@ async def order_username(m,state):
     await m.answer('یوزرنیم ثبت شد. مقدار موردنظر را به‌صورت عددی بفرست.')
 
 @router.message(Flow.quantity,lambda m:not (m.text or '').startswith('/'))
-async def quantity(m,state):
+async def quantity(m,state,db):
     try: q=float((m.text or '').replace(',',''))
     except (ValueError,TypeError): return await m.answer('مقدار عددی ارسال کنید.')
     data=await state.get_data()
@@ -89,7 +92,7 @@ async def quantity(m,state):
     total=round_to_thousand(q*data['unit'])
     await state.update_data(quantity=q,total=total); await state.set_state(Flow.details)
     target=f"\nیوزرنیم سفارش: {data['target_username']}" if data.get('target_username') else ''
-    await m.answer(f'محصول: {data["item"]}{target}\nمبلغ نهایی: {total:,.0f} ریال\nروش پرداخت را انتخاب کن:',reply_markup=payment_keyboard())
+    await send_prompt(m,db,'order_checkout',{'item':data['item'],'target':target,'total':f'{total:,.0f}'},reply_markup=payment_keyboard())
 
 async def submit_order(message,user_id,state,db,config,data,method,details,receipt=None):
     user=await db.fetchone('SELECT full_name,username,phone,kyc_level,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
@@ -123,7 +126,7 @@ async def choose_payment(c,state,db,config):
     card=await db.fetchone('SELECT card_number,holder_name FROM payment_cards WHERE active=1 ORDER BY id DESC LIMIT 1')
     if not card: return await c.answer('کارت پرداخت هنوز در پنل وب ثبت و فعال نشده است.',show_alert=True)
     await state.set_state(Flow.order_receipt)
-    await c.message.answer(f"مبلغ قابل پرداخت: {data['total']:,.0f} ریال\nشماره کارت: {card['card_number']}\nبه نام: {card['holder_name']}\n\nپس از پرداخت، عکس یا فایل رسید را همین‌جا بفرست.",reply_markup=ReplyKeyboardRemove())
+    await send_prompt(c.message,db,'order_payment',{'total':f"{data['total']:,.0f}",'card':card['card_number'],'holder':card['holder_name']},reply_markup=ReplyKeyboardRemove())
     await c.answer()
 
 @router.message(Flow.order_receipt,lambda m:not (m.text or '').startswith('/'))
