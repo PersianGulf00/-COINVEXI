@@ -22,7 +22,12 @@ fi
 if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "دانلود پروژه کامل نشد؛ پوشه پروژه معتبر نیست." >&2; exit 1; fi
 
 # Preserve existing credentials on upgrades: no token/admin re-entry after first install.
-read_env_value() { sed -n "s/^$1=//p" "$INSTALL_DIR/.env" 2>/dev/null | head -n 1; }
+read_env_value() {
+  local key="$1" file="$INSTALL_DIR/.env"
+  [[ -r "$file" ]] || return 0
+  awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$file"
+  return 0
+}
 read_tty() {
   local name="$1" prompt="$2" secret="${3:-}"
   if [[ ! -r /dev/tty ]]; then echo "ورودی تعاملی در دسترس نیست؛ از SSH واقعی با TTY اجرا کنید یا مقدار را در environment بدهید." >&2; exit 1; fi
