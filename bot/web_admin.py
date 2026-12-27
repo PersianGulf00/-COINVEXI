@@ -1,5 +1,6 @@
 """Owner web console. Bind behind an HTTPS reverse proxy; never expose its port publicly without TLS/firewall."""
-import asyncio, hashlib, hmac, json, os, re, secrets, time
+import asyncio, hashlib, hmac, json, math, os, re, secrets, time
+import aiohttp
 from aiohttp import web
 from bot.database import Database
 from bot.database.db import now
@@ -52,6 +53,67 @@ def create_app(db, cfg):
             product['description']=desc['value'] if desc else DEFAULT_DESCRIPTIONS.get(product['symbol'],'')
             product['command']=COMMANDS.get(product['symbol'],'')
         return web.json_response({'stats':s,'products':products,'orders':await db.fetchall('SELECT id,user_id,kind,item,total,status,created_at FROM orders ORDER BY id DESC LIMIT 20'),'layout':await get_layout(db),'buttons':await button_data(db)})
+    async def search_users(req):
+        query=(req.query.get('q') or '').strip()[:100].lstrip('@')
+        if not query: return web.json_response({'users':[]})
+        pattern=f'%{query}%'
+        rows=await db.fetchall("SELECT id,username,full_name,created_at,kyc_level,balance,blocked FROM users WHERE CAST(id AS TEXT) LIKE ? OR COALESCE(username,'') LIKE ? COLLATE NOCASE OR full_name LIKE ? COLLATE NOCASE ORDER BY CASE WHEN CAST(id AS TEXT)=? THEN 0 ELSE 1 END, id DESC LIMIT 50",(pattern,pattern,pattern,query))
+        return web.json_response({'users':rows})
+    async def user_detail(req):
+        try: user_id=int(req.match_info['user_id'])
+        except ValueError: return web.json_response({'error':'شناسه کاربر نامعتبر است'},status=400)
+        user=await db.fetchone('SELECT id,username,full_name,created_at,balance,ton_balance,blocked,rules_accepted,phone,kyc_level,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
+        if not user: return web.json_response({'error':'کاربر پیدا نشد'},status=404)
+        orders=await db.fetchall('SELECT id,kind,item,quantity,unit_price,total,status,payment_method,details,created_at,updated_at,reject_reason FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50',(user_id,))
+        kyc=await db.fetchall('SELECT id,status,created_at,reviewed_at,reviewed_by,reason,(photo_file_id IS NOT NULL AND photo_file_id!=\'\') AS photo_available FROM kyc_requests WHERE user_id=? ORDER BY id DESC LIMIT 20',(user_id,))
+        transactions=await db.fetchall('SELECT id,kind,amount,balance_after,reference,reason,created_at FROM transactions WHERE user_id=? ORDER BY id DESC LIMIT 50',(user_id,))
+        tickets=await db.fetchall('SELECT id,status,created_at,updated_at FROM tickets WHERE user_id=? ORDER BY id DESC LIMIT 30',(user_id,))
+        messages=await db.fetchall('SELECT tm.ticket_id,tm.sender_id,tm.body,tm.file_type,tm.created_at FROM ticket_messages tm JOIN tickets t ON t.id=tm.ticket_id WHERE t.user_id=? ORDER BY tm.id DESC LIMIT 50',(user_id,))
+        return web.json_response({'user':user,'orders':orders,'kyc':kyc,'transactions':transactions,'tickets':tickets,'ticket_messages':messages})
+    async def user_kyc_photo(req):
+        try: user_id=int(req.match_info['user_id']); request_id=int(req.match_info['request_id'])
+        except ValueError: return web.json_response({'error':'شناسه نامعتبر است'},status=400)
+        row=await db.fetchone('SELECT photo_file_id FROM kyc_requests WHERE id=? AND user_id=?',(request_id,user_id))
+        if not row or not row['photo_file_id']: return web.json_response({'error':'تصویر برای این درخواست در دسترس نیست'},status=404)
+        bot_token=os.getenv('BOT_TOKEN','').strip()
+        if not bot_token: return web.json_response({'error':'دریافت تصویر از تلگرام پیکربندی نشده است'},status=503)
+        timeout=aiohttp.ClientTimeout(total=25)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(f'https://api.telegram.org/bot{bot_token}/getFile',params={'file_id':row['photo_file_id']}) as response:
+                    result=await response.json(content_type=None)
+                    if response.status!=200 or not result.get('ok') or not result.get('result',{}).get('file_path'):
+                        return web.json_response({'error':'تلگرام تصویر را در دسترس قرار نداد'},status=502)
+                    file_path=result['result']['file_path']
+                async with session.get(f'https://api.telegram.org/file/bot{bot_token}/{file_path}') as response:
+                    if response.status!=200: return web.json_response({'error':'دریافت تصویر ناموفق بود'},status=502)
+                    body=await response.content.read(20*1024*1024+1)
+                    if len(body)>20*1024*1024: return web.json_response({'error':'حجم تصویر بیش از حد مجاز است'},status=413)
+                    content_type=response.headers.get('Content-Type','image/jpeg').split(';',1)[0]
+                    if not content_type.startswith('image/'): return web.json_response({'error':'فایل دریافتی تصویر نیست'},status=415)
+                    return web.Response(body=body,content_type=content_type,headers={'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff'})
+        except Exception:
+            return web.json_response({'error':'اتصال امن به تلگرام برای دریافت تصویر ناموفق بود'},status=502)
+    async def set_user_blocked(req):
+        try: user_id=int(req.match_info['user_id']); data=await req.json()
+        except Exception: return web.json_response({'error':'درخواست نامعتبر است'},status=400)
+        blocked=data.get('blocked')
+        if not isinstance(blocked,bool): return web.json_response({'error':'وضعیت مسدودی نامعتبر است'},status=400)
+        user=await db.fetchone('SELECT id FROM users WHERE id=?',(user_id,))
+        if not user: return web.json_response({'error':'کاربر پیدا نشد'},status=404)
+        await db.execute('UPDATE users SET blocked=? WHERE id=?',(int(blocked),user_id))
+        return web.json_response({'ok':True,'blocked':blocked})
+    async def adjust_user_balance(req):
+        try:
+            user_id=int(req.match_info['user_id']); data=await req.json(); delta=float(data.get('delta'))
+            reason=str(data.get('reason','')).strip()[:250]
+        except (ValueError,TypeError,AttributeError): return web.json_response({'error':'مبلغ یا درخواست نامعتبر است'},status=400)
+        if not math.isfinite(delta) or delta==0 or abs(delta)>1_000_000_000_000 or len(reason)<3:
+            return web.json_response({'error':'مبلغ باید غیرصفر و دلیل حداقل ۳ نویسه باشد'},status=400)
+        if not await db.fetchone('SELECT id FROM users WHERE id=?',(user_id,)): return web.json_response({'error':'کاربر پیدا نشد'},status=404)
+        ok=await db.change_balance(user_id,delta,reason)
+        if not ok: return web.json_response({'error':'موجودی نامعتبر می‌شود یا تغییر ممکن نیست'},status=409)
+        return web.json_response({'ok':True})
     async def button_data(db):
         result=[]
         for key,default in DEFAULTS.items():
@@ -147,7 +209,7 @@ def create_app(db, cfg):
                 await db.execute('DELETE FROM settings WHERE key=?',(f'{k}_entities',))
         if clear_emoji: await db.execute("DELETE FROM settings WHERE key='inline_button_emoji_id'")
         return web.json_response({'ok':True})
-    app.router.add_post('/api/login',login); app.router.add_post('/api/logout',logout); app.router.add_get('/api/overview',overview); app.router.add_put('/api/menu',save_menu); app.router.add_put('/api/product',save_product); app.router.add_get('/api/settings',get_settings); app.router.add_put('/api/settings',save_settings); app.router.add_get('/api/cards',list_cards); app.router.add_post('/api/cards',add_card); app.router.add_put('/api/cards/{card_id}/active',activate_card); app.router.add_delete('/api/cards/{card_id}',delete_card)
+    app.router.add_post('/api/login',login); app.router.add_post('/api/logout',logout); app.router.add_get('/api/overview',overview); app.router.add_get('/api/users',search_users); app.router.add_get('/api/users/{user_id}',user_detail); app.router.add_get('/api/users/{user_id}/kyc/{request_id}/photo',user_kyc_photo); app.router.add_put('/api/users/{user_id}/blocked',set_user_blocked); app.router.add_post('/api/users/{user_id}/balance',adjust_user_balance); app.router.add_put('/api/menu',save_menu); app.router.add_put('/api/product',save_product); app.router.add_get('/api/settings',get_settings); app.router.add_put('/api/settings',save_settings); app.router.add_get('/api/cards',list_cards); app.router.add_post('/api/cards',add_card); app.router.add_put('/api/cards/{card_id}/active',activate_card); app.router.add_delete('/api/cards/{card_id}',delete_card)
     app.router.add_static('/assets/',os.path.join(ROOT,'assets'),show_index=False)
     return app
 
