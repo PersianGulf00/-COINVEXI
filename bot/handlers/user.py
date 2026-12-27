@@ -21,15 +21,10 @@ async def start(m,db,state):
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
     welcome=(setting['value'].strip() if setting and setting['value'] and setting['value'].strip() else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است.")
     try:
-        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,kyc_level=user['kyc_level']))
-        # Existing users already accepted onboarding, so show the latest editable rules on /start too.
-        current_rules=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
-        if current_rules and current_rules['value'].strip():
-            terms=current_rules['value']
-            await send_text(m,'📜 قوانین و شرایط فعلی\n\n'+terms,db,'rules',entity_text=terms,prefix='📜 قوانین و شرایط فعلی\n\n')
+        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db))
     except TelegramBadRequest:
         logging.getLogger(__name__).exception('Premium emoji rejected by Telegram; retrying with plain keyboard/text')
-        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,include_custom_emoji=False,kyc_level=user['kyc_level']))
+        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,include_custom_emoji=False))
         await m.answer('ایموجی سفارشی در این ربات مجوز استفاده ندارد؛ عنوان و رنگ دکمه‌ها اعمال شد، اما آیکن متحرک را مالک Premium ربات باید فعال کند.')
 
 @router.message(Command('cancel'))
@@ -39,7 +34,7 @@ async def cancel_flow(m,state,db):
     if not user or not user['rules_accepted'] or not user['phone']:
         await m.answer('فرآیند لغو شد.')
         return await show_onboarding(m,db,m.from_user.id)
-    await m.answer('فرآیند لغو شد.',reply_markup=await menu(db,kyc_level=user['kyc_level']))
+    await m.answer('فرآیند لغو شد.',reply_markup=await menu(db))
 
 @router.message(MenuButton('services'))
 async def services(m): await m.answer('خدمات مجازی؛ نوع سفارش را انتخاب کنید:',reply_markup=products())

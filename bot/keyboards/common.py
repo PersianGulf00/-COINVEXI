@@ -7,7 +7,6 @@ async def menu(db,include_custom_emoji=True,kyc_level=2):
     for group in await get_layout(db):
         row=[]
         for key in group:
-            if int(kyc_level or 0)<2 and key not in ('wallet',): continue
             visible=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_visible',))
             if visible and visible['value']=='0': continue
             item=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_label',))
