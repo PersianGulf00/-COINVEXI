@@ -18,6 +18,7 @@ def staff_permissions_keyboard(user_id,selected):
     for key,label in PERMISSIONS.items():
         rows.append([InlineKeyboardButton(text=('✅ ' if key in selected else '⬜ ')+label,callback_data=f'ap:stafftoggle:{user_id}:{key}')])
     rows.append([InlineKeyboardButton(text='💾 ذخیره دسترسی‌ها',callback_data=f'ap:staffsave:{user_id}')])
+    rows.append([InlineKeyboardButton(text='🗑 حذف ادمین و تبدیل به کاربر عادی',callback_data=f'ap:staffremove:{user_id}')])
     rows.append([InlineKeyboardButton(text='لغو',callback_data='ap:staff')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -148,8 +149,10 @@ async def panel_actions(c,db,config,state):
         await db.execute('INSERT INTO staff_admins(user_id,permissions,added_by,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET permissions=excluded.permissions,added_by=excluded.added_by,created_at=excluded.created_at',(uid,json.dumps(sorted(selected)),c.from_user.id,now()))
         await state.clear(); await c.message.answer('مجوزها ذخیره شدند.',reply_markup=back('staff'))
     elif action=='staffremove':
-        uid=int(parts[2]); await db.execute('DELETE FROM staff_admins WHERE user_id=?',(uid,))
-        await state.clear(); await c.message.answer('دسترسی ادمین حذف شد.',reply_markup=back('staff'))
+        uid=int(parts[2])
+        if uid in config.admin_ids: return await c.answer('مالک اصلی داخل ADMIN_IDS است و از پنل همکاران حذف نمی‌شود.',show_alert=True)
+        await db.execute('DELETE FROM staff_admins WHERE user_id=?',(uid,))
+        await state.clear(); await c.message.answer(f'دسترسی ادمین {uid} کاملاً حذف شد؛ از این لحظه به‌عنوان کاربر عادی شناخته می‌شود.',reply_markup=back('staff'))
     elif action=='settings': await c.message.answer('تنظیمات قابل ویرایش را انتخاب کنید:',reply_markup=settings())
     elif action=='ordertexts':
         from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
