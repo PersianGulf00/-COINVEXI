@@ -16,7 +16,7 @@ async def start(m,db,state):
     if not user or not user['rules_accepted'] or not user['phone']:
         return await show_onboarding(m,db,m.from_user.id)
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
-    welcome=setting['value'] if setting else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است."
+    welcome=(setting['value'].strip() if setting and setting['value'] and setting['value'].strip() else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است.")
     try:
         await m.answer(welcome,reply_markup=await menu(db))
     except TelegramBadRequest:
