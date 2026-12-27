@@ -56,10 +56,20 @@ def create_app(db, cfg):
         return web.json_response({'stats':s,'products':products,'orders':await db.fetchall('SELECT id,user_id,kind,item,total,status,created_at FROM orders ORDER BY id DESC LIMIT 20'),'layout':await get_layout(db),'buttons':await button_data(db)})
     async def search_users(req):
         query=(req.query.get('q') or '').strip()[:100].lstrip('@')
-        if not query: return web.json_response({'users':[]})
-        pattern=f'%{query}%'
-        rows=await db.fetchall("SELECT id,username,full_name,created_at,kyc_level,balance,blocked FROM users WHERE CAST(id AS TEXT) LIKE ? OR COALESCE(username,'') LIKE ? COLLATE NOCASE OR full_name LIKE ? COLLATE NOCASE ORDER BY CASE WHEN CAST(id AS TEXT)=? THEN 0 ELSE 1 END, id DESC LIMIT 50",(pattern,pattern,pattern,query))
-        return web.json_response({'users':rows})
+        try: page=max(1,min(int(req.query.get('page','1')),1_000_000))
+        except ValueError: page=1
+        page_size=50; offset=(page-1)*page_size
+        if query:
+            pattern=f'%{query}%'
+            where="WHERE CAST(id AS TEXT) LIKE ? OR COALESCE(username,'') LIKE ? COLLATE NOCASE OR full_name LIKE ? COLLATE NOCASE"
+            params=(pattern,pattern,pattern)
+            total_row=await db.fetchone(f'SELECT COUNT(*) AS total FROM users {where}',params)
+            rows=await db.fetchall(f"SELECT id,username,full_name,created_at,kyc_level,balance,blocked FROM users {where} ORDER BY CASE WHEN CAST(id AS TEXT)=? OR username=? COLLATE NOCASE THEN 0 ELSE 1 END,id DESC LIMIT ? OFFSET ?",(*params,query,query,page_size,offset))
+        else:
+            total_row=await db.fetchone('SELECT COUNT(*) AS total FROM users')
+            rows=await db.fetchall('SELECT id,username,full_name,created_at,kyc_level,balance,blocked FROM users ORDER BY id DESC LIMIT ? OFFSET ?',(page_size,offset))
+        total=int((total_row or {}).get('total') or 0)
+        return web.json_response({'users':rows,'total':total,'page':page,'page_size':page_size,'pages':max(1,(total+page_size-1)//page_size)})
     async def user_detail(req):
         try: user_id=int(req.match_info['user_id'])
         except ValueError: return web.json_response({'error':'شناسه کاربر نامعتبر است'},status=400)
