@@ -107,15 +107,17 @@ async def panel_actions(c,db,config,state):
         p=await db.price(symbol); await c.message.answer(f"تنظیم بروزرسانی شد: {symbol}",reply_markup=product_actions(symbol,p))
     elif action=='staff':
         rows=await db.fetchall('SELECT user_id,permissions FROM staff_admins ORDER BY user_id')
+        registered={row['id'] for row in await db.fetchall('SELECT id FROM users')}
         from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
         kb=[[InlineKeyboardButton(text='➕ افزودن ادمین با آیدی عددی',callback_data='ap:staffadd')]]
         for item in rows:
             try: selected=set(json.loads(item['permissions'] or '[]'))
             except (ValueError,TypeError): selected=set()
             label='دسترسی کامل' if 'all' in selected else '، '.join(PERMISSIONS.get(x,x) for x in sorted(selected)) or 'بدون مجوز'
-            kb.append([InlineKeyboardButton(text=f"{item['user_id']} · {label[:45]}",callback_data=f"ap:staffedit:{item['user_id']}")])
+            start_status='✅ آماده دریافت پیام' if item['user_id'] in registered else '⚠️ باید /start بزند'
+            kb.append([InlineKeyboardButton(text=f"{item['user_id']} · {label[:20]} · {start_status}",callback_data=f"ap:staffedit:{item['user_id']}")])
         kb.append([InlineKeyboardButton(text='بازگشت',callback_data='ap:home')])
-        await c.message.answer('برای هر ادمین می‌توانی چند مجوز انتخاب کنی. ADMIN_IDS همیشه مالک اصلی با دسترسی کامل می‌ماند.',reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+        await c.message.answer('برای هر ادمین می‌توانی چند مجوز انتخاب کنی. برای دریافت عکس احراز، همکار باید دست‌کم یک‌بار /start را در ربات بزند؛ وضعیت دریافت در کنار آیدی نشان داده شده است. ADMIN_IDS همیشه مالک اصلی با دسترسی کامل می‌ماند.',reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
     elif action=='staffadd':
         await state.set_state(Flow.admin_input); await state.update_data(panel_action='staff_add_id')
         await c.message.answer('آیدی عددی تلگرام ادمین جدید را بفرست:')

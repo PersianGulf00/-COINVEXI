@@ -1,4 +1,4 @@
-import re
+import re,logging
 from aiogram import Router,F
 from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton,ReplyKeyboardMarkup,KeyboardButton,ReplyKeyboardRemove
 from bot.database.db import now
@@ -8,6 +8,7 @@ from bot.services.emoji import send_text
 from bot.services.admin_access import is_allowed,recipients
 
 router=Router()
+log=logging.getLogger(__name__)
 
 def contact_keyboard():
     return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='📱 اشتراک‌گذاری شماره تماس',request_contact=True)]],resize_keyboard=True,one_time_keyboard=True)
@@ -17,6 +18,17 @@ def kyc2_button():
 
 def review_buttons(request_id):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تأیید سطح ۲',callback_data=f'kyc:approve:{request_id}'),InlineKeyboardButton(text='❌ رد درخواست',callback_data=f'kyc:reject:{request_id}')]])
+
+async def deliver_kyc_photo(bot,admin_ids,photo_id,caption,request_id):
+    sent=0; failed=[]
+    for admin_id in admin_ids:
+        try:
+            await bot.send_photo(admin_id,photo_id,caption=caption,reply_markup=review_buttons(request_id))
+            sent+=1
+        except Exception:
+            failed.append(admin_id)
+            log.exception('KYC delivery failed for admin_id=%s request_id=%s',admin_id,request_id)
+    return sent,failed
 
 async def show_onboarding(message,db,user_id):
     row=await db.fetchone('SELECT rules_accepted,phone,kyc_level FROM users WHERE id=?',(user_id,))
@@ -105,15 +117,17 @@ async def receive_card_last4(m,state,db,config):
     if not request_id:
         await state.clear(); return await m.answer('یک درخواست سطح ۲ شما از قبل در انتظار بررسی است.')
     await db.execute('UPDATE users SET bank_cardholder_name=?,bank_card_last4=? WHERE id=?',(name,last4,m.from_user.id))
+    admin_ids=await recipients(db,config,'kyc')
+    caption=(f'درخواست احراز سطح ۲ #{request_id}\nکاربر: {m.from_user.id}\nشماره تأییدشده: {u["phone"]}\n'
+             f'نام دارنده کارت: {name}\n۴ رقم آخر کارت: {last4}\nتصویر باید شماره کامل، CVV2 و تاریخ انقضا را پوشانده داشته باشد.')
+    sent,failed=await deliver_kyc_photo(m.bot,admin_ids,photo_id,caption,request_id)
     await state.clear()
-    await m.answer(f'درخواست سطح ۲ #{request_id} برای بررسی دستی ارسال شد. نام دارنده و ۴ رقم آخر برای تطبیق نگه‌داری می‌شود؛ شماره کامل کارت ذخیره نمی‌شود.')
-    for admin_id in await recipients(db,config,'kyc'):
-        try:
-            await m.bot.send_photo(admin_id,photo_id,caption=f'درخواست احراز سطح ۲ #{request_id}\nکاربر: {m.from_user.id}\nشماره تأییدشده: {u["phone"]}\nنام دارنده کارت: {name}\n۴ رقم آخر کارت: {last4}\nتصویر باید شماره کامل، CVV2 و تاریخ انقضا را پوشانده داشته باشد.',reply_markup=review_buttons(request_id))
-        except Exception:
-            await db.execute("UPDATE kyc_requests SET status='delivery_failed' WHERE id=? AND status='pending'",(request_id,))
-            await m.answer('ارسال امن به ادمین ناموفق شد؛ با پشتیبانی تماس بگیر و عکس را دوباره ارسال نکن.')
-            return
+    if sent:
+        await m.answer(f'درخواست سطح ۲ #{request_id} برای {sent} ادمین ارسال شد. نام دارنده و ۴ رقم آخر نگه‌داری می‌شوند؛ شماره کامل کارت ذخیره نمی‌شود.')
+        if failed: log.warning('KYC request %s delivered to %s/%s admins; failed IDs: %s',request_id,sent,len(admin_ids),failed)
+        return
+    await db.execute("UPDATE kyc_requests SET status='delivery_failed' WHERE id=? AND status='pending'",(request_id,))
+    await m.answer('درخواست ثبت شد اما ارسال عکس به هیچ ادمینی موفق نشد. ادمین‌های همکار باید ابتدا به ربات /start بزنند؛ سپس درخواست را دوباره ارسال کن. علت فنی در گزارش سرویس ثبت شده است.')
 
 @router.callback_query(F.data.startswith('kyc:approve:') | F.data.startswith('kyc:reject:'))
 async def review_level2(c,db,config,state):
