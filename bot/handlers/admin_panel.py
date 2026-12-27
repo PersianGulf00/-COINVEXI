@@ -276,7 +276,9 @@ async def panel_actions(c,db,config,state):
         if not t: return await c.answer('تیکت یافت نشد',show_alert=True)
         msgs=await db.fetchall('SELECT sender_id,body,created_at FROM ticket_messages WHERE ticket_id=? ORDER BY id',(tid,))
         history='\n'.join(f"{'ادمین' if x['sender_id'] in config.admin_ids else 'کاربر'}: {x['body'] or 'فایل'}" for x in msgs)
-        await c.message.answer(f"تیکت #{tid} | {t['status']}\n{history}\n\nپاسخ: /reply {tid} متن\nبستن: /close {tid}",reply_markup=back('tickets'))
+        from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✉️ پاسخ به مشتری',callback_data=f'ticket:reply:{tid}')],[InlineKeyboardButton(text='بازگشت به تیکت‌ها',callback_data='ap:tickets')]])
+        await c.message.answer(f"تیکت #{tid} | {t['status']}\n{history}",reply_markup=kb)
     elif action=='emoji_help':
         from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
         kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='انتخاب دکمه و ویرایش عنوان',callback_data='ap:menu')],[InlineKeyboardButton(text='بازگشت',callback_data='ap:settings')]])
