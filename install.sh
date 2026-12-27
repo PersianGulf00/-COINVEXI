@@ -12,7 +12,7 @@ SOURCE_REF="${SOURCE_REF:-arena/d4eb2d74-coinvexi}"
 if [[ "${EUID}" -ne 0 ]]; then echo "این نصب‌کننده را با sudo اجرا کنید." >&2; exit 1; fi
 
 # Supports direct bootstrap via curl | sudo bash: fetch this branch automatically.
-if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then
+if [[ "${1:-}" == "--update" || ! -f "bot/main.py" || ! -f requirements.txt ]]; then
   if ! command -v git >/dev/null; then apt-get update; apt-get install -y git; fi
   TMP_SOURCE="$(mktemp -d)"
   trap 'rm -rf "$TMP_SOURCE"' EXIT
