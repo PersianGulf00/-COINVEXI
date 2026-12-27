@@ -23,6 +23,18 @@ if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "دانلود پ
 
 # Preserve existing credentials on upgrades: no token/admin re-entry after first install.
 read_env_value() { sed -n "s/^$1=//p" "$INSTALL_DIR/.env" 2>/dev/null | head -n 1; }
+read_tty() {
+  local name="$1" prompt="$2" secret="${3:-}"
+  if [[ ! -r /dev/tty ]]; then echo "ورودی تعاملی در دسترس نیست؛ از SSH واقعی با TTY اجرا کنید یا مقدار را در environment بدهید." >&2; exit 1; fi
+  if [[ "$secret" == secret ]]; then
+    IFS= read -r -s -p "$prompt" REPLY </dev/tty || { echo "خواندن ورودی ناموفق بود." >&2; exit 1; }
+    printf '\n' >/dev/tty
+  else
+    IFS= read -r -p "$prompt" REPLY </dev/tty || { echo "خواندن ورودی ناموفق بود." >&2; exit 1; }
+  fi
+  printf -v "$name" '%s' "$REPLY"
+  unset REPLY
+}
 BOT_TOKEN="${BOT_TOKEN:-$(read_env_value BOT_TOKEN)}"
 ADMIN_IDS="${ADMIN_IDS:-$(read_env_value ADMIN_IDS)}"
 SUPPORT_USERNAME="${SUPPORT_USERNAME:-$(read_env_value SUPPORT_USERNAME)}"
@@ -31,19 +43,19 @@ WEB_ADMIN_SECRET="${WEB_ADMIN_SECRET:-$(read_env_value WEB_ADMIN_SECRET)}"
 WEB_ADMIN_PORT="${WEB_ADMIN_PORT:-$(read_env_value WEB_ADMIN_PORT)}"
 DOMAIN="${DOMAIN:-vortexnett.shop}"
 TLS_EMAIL="${TLS_EMAIL:-}"
-if [[ -z "$BOT_TOKEN" ]]; then read -rp "Telegram Bot Token: " BOT_TOKEN </dev/tty; fi
+if [[ -z "$BOT_TOKEN" ]]; then read_tty BOT_TOKEN "توکن تازه‌ی ربات: "; fi
 [[ -n "$BOT_TOKEN" ]] || { echo "توکن خالی است." >&2; exit 1; }
-if [[ -z "$ADMIN_IDS" ]]; then read -rp "شناسه عددی ادمین‌ها (با کاما جدا): " ADMIN_IDS </dev/tty; fi
+if [[ -z "$ADMIN_IDS" ]]; then read_tty ADMIN_IDS "شناسه عددی ادمین‌ها (با کاما جدا): "; fi
 [[ "$ADMIN_IDS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "ADMIN_IDS نامعتبر است." >&2; exit 1; }
 SUPPORT_USERNAME="${SUPPORT_USERNAME:-}"
 if [[ -z "$WEB_ADMIN_PASSWORD" ]]; then
-  read -rsp "رمز اختصاصی پنل وب (حداقل ۱۴ نویسه): " WEB_ADMIN_PASSWORD </dev/tty; echo
+  read_tty WEB_ADMIN_PASSWORD "رمز اختصاصی پنل وب (حداقل ۱۴ نویسه): " secret
 fi
 [[ ${#WEB_ADMIN_PASSWORD} -ge 14 ]] || { echo "رمز پنل باید حداقل ۱۴ نویسه باشد." >&2; exit 1; }
 WEB_ADMIN_PORT="${WEB_ADMIN_PORT:-8080}"
 [[ "$WEB_ADMIN_PORT" =~ ^[0-9]+$ ]] && (( WEB_ADMIN_PORT >= 1024 && WEB_ADMIN_PORT <= 65535 )) || { echo "پورت پنل نامعتبر است." >&2; exit 1; }
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "دامنه نامعتبر است." >&2; exit 1; }
-if [[ -z "$TLS_EMAIL" ]]; then read -rp "ایمیل برای گواهی HTTPS (Let's Encrypt): " TLS_EMAIL </dev/tty; fi
+if [[ -z "$TLS_EMAIL" ]]; then read_tty TLS_EMAIL "ایمیل برای گواهی HTTPS (Let's Encrypt): "; fi
 [[ "$TLS_EMAIL" == *@*.* ]] || { echo "ایمیل HTTPS نامعتبر است." >&2; exit 1; }
 
 apt-get update
@@ -70,6 +82,7 @@ SUPPORT_USERNAME=$SUPPORT_USERNAME
 WEB_ADMIN_PASSWORD=$WEB_ADMIN_PASSWORD
 WEB_ADMIN_SECRET=$WEB_ADMIN_SECRET
 WEB_ADMIN_PORT=$WEB_ADMIN_PORT
+WEB_ADMIN_HOST=127.0.0.1
 WEB_COOKIE_SECURE=1
 EOF
 chown "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR/.env"
@@ -130,7 +143,6 @@ install -d /etc/nginx/sites-available /etc/nginx/sites-enabled
 cat > "/etc/nginx/sites-available/${DOMAIN}" <<EOF
 server {
     listen 80;
-    listen [::]:80;
     server_name ${DOMAIN};
     client_max_body_size 1m;
     location / {

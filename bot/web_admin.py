@@ -99,7 +99,8 @@ def create_app(db, cfg):
 async def main():
     db=Database(os.getenv('DATABASE_PATH','data/coinvexi.sqlite3')); await db.connect()
     app=create_app(db,None); runner=web.AppRunner(app,access_log=None); await runner.setup()
-    site=web.TCPSite(runner,'0.0.0.0',int(os.getenv('WEB_ADMIN_PORT','8080'))); await site.start()
-    print(f"Owner web console listening on 0.0.0.0:{os.getenv('WEB_ADMIN_PORT','8080')}")
+    host=os.getenv('WEB_ADMIN_HOST','0.0.0.0'); port=int(os.getenv('WEB_ADMIN_PORT','8080'))
+    site=web.TCPSite(runner,host,port); await site.start()
+    print(f"Owner web console listening on {host}:{port}")
     await asyncio.Event().wait()
 if __name__=='__main__': asyncio.run(main())
