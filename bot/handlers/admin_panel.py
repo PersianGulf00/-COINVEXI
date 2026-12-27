@@ -7,27 +7,66 @@ from bot.services.menu import send_menu
 from bot.states import Flow
 from bot.services.emoji import strip_custom_emoji_fallback,entities_json
 from bot.services.menu_layout import get_layout,save_layout,place
+from bot.services.admin_access import is_allowed,staff_permissions,PERMISSIONS
 
 log=logging.getLogger(__name__); router=Router()
-def is_admin(uid,cfg): return uid in cfg.admin_ids
+async def is_admin(uid,cfg,db,permission='all'): return await is_allowed(uid,cfg,db,permission)
+def staff_permissions_keyboard(user_id,selected):
+    from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+    selected=set(selected); rows=[]
+    rows.append([InlineKeyboardButton(text=('✅ ' if 'all' in selected else '⬜ ')+'دسترسی کامل',callback_data=f'ap:stafftoggle:{user_id}:all')])
+    for key,label in PERMISSIONS.items():
+        rows.append([InlineKeyboardButton(text=('✅ ' if key in selected else '⬜ ')+label,callback_data=f'ap:stafftoggle:{user_id}:{key}')])
+    rows.append([InlineKeyboardButton(text='💾 ذخیره دسترسی‌ها',callback_data=f'ap:staffsave:{user_id}')])
+    rows.append([InlineKeyboardButton(text='لغو',callback_data='ap:staff')])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
 async def setting(db,key,default=''):
     row=await db.fetchone('SELECT value FROM settings WHERE key=?',(key,)); return row['value'] if row else default
-async def show_home(m,db):
-    stats=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets")
-    text=f"پنل مدیریت COINVEXISHOP\n\n👥 کاربران: {stats['users']}\n📦 سفارش‌های منتظر: {stats['pending']}\n🎫 تیکت‌های باز: {stats['tickets']}\n\nیکی از بخش‌ها را انتخاب کنید:"
-    await m.answer(text,reply_markup=admin_home())
+async def admin_home_for(db,config,user_id):
+    permissions=await staff_permissions(db,user_id); superadmin=user_id in config.admin_ids
+    return admin_home(permissions={'all'} if superadmin else permissions,superadmin=superadmin)
+
+async def show_home(m,db,config,user_id):
+    permissions=await staff_permissions(db,user_id)
+    superadmin=user_id in config.admin_ids
+    if superadmin or 'all' in permissions:
+        stats=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets")
+        text=f"پنل مدیریت COINVEXISHOP\n\n👥 کاربران: {stats['users']}\n📦 سفارش‌های منتظر: {stats['pending']}\n🎫 تیکت‌های باز: {stats['tickets']}\n\nیکی از بخش‌ها را انتخاب کنید:"
+    else: text='پنل همکاران COINVEXI؛ بخش‌های مجاز برای شما نمایش داده شده‌اند.'
+    if not superadmin and not permissions.intersection({'tickets','kyc','orders','wallet','users','catalog','settings','broadcast','all'}):
+        permissions={'tickets'}
+    await m.answer(text,reply_markup=admin_home(permissions={'all'} if superadmin else permissions,superadmin=superadmin))
 @router.callback_query(F.data.startswith('ap:'))
 async def panel_actions(c,db,config,state):
-    if not is_admin(c.from_user.id,config): return await c.answer('دسترسی ندارید',show_alert=True)
     parts=c.data.split(':'); action=parts[1]
+    permission=('home' if action in ('home','cancel') else 'tickets' if action in ('tickets','ticket') else 'kyc' if action=='kyc' else 'users' if action in ('stats','users','userdelta','userblock') else 'wallet' if action in ('cards','orders') else 'catalog' if action in ('prices','products','item','setdesc','setoverride','setmarkup','setfee','clearoverride','togglebuy','togglesell') else 'settings' if action in ('settings','menu','menubtn','menutoggle','menulabel','menucolor','colorset','layoutpick','layoutset','edit','emoji_help') else 'broadcast' if action=='broadcast' else 'all')
+    permitted=await is_admin(c.from_user.id,config,db,permission)
+    if not permitted: return await c.answer('دسترسی ندارید',show_alert=True)
+    if action.startswith('staff') and c.from_user.id not in config.admin_ids:
+        return await c.answer('مدیریت ادمین‌های جانبی فقط برای مالک ربات است.',show_alert=True)
     if action=='home':
-        await show_home(c.message,db)
+        await show_home(c.message,db,config,c.from_user.id)
     elif action=='stats':
         s=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets,(SELECT COALESCE(SUM(ABS(amount)),0) FROM transactions) volume")
         fx=await db.price('USD_IRR')
         await c.message.answer(f"آمار: کاربران {s['users']} | سفارش در انتظار {s['pending']} | تیکت باز {s['tickets']}\nگردش دفترکل: {s['volume']:,.0f} ریال\nنرخ بازار USDT/IRR: {((fx or {}).get('override') or (fx or {}).get('price') or 0):,.0f} ریال",reply_markup=back())
+    elif action=='kyc':
+        rows=await db.fetchall("SELECT k.id,k.user_id,k.created_at,u.full_name,u.username,u.bank_cardholder_name,u.bank_card_last4 FROM kyc_requests k JOIN users u ON u.id=k.user_id WHERE k.status='pending' ORDER BY k.id DESC LIMIT 30")
+        from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+        if not rows: await c.message.answer('درخواست احراز در انتظار نیست.',reply_markup=back())
+        for row in rows:
+            text=(f"احراز #{row['id']} · {row['full_name']} · @{row['username'] or 'ندارد'}\n"
+                  f"دارنده کارت: {row['bank_cardholder_name'] or 'ثبت نشده'} · ۴ رقم آخر: {row['bank_card_last4'] or 'ندارد'}")
+            kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تأیید',callback_data=f"kyc:approve:{row['id']}"),InlineKeyboardButton(text='❌ رد با دلیل',callback_data=f"kyc:reject:{row['id']}")]])
+            await c.message.answer(text,reply_markup=kb)
     elif action=='orders':
-        rows=await db.fetchall("SELECT id,user_id,kind,item,quantity,total,status,details FROM orders WHERE status='pending' ORDER BY id DESC LIMIT 15")
+        perms=await staff_permissions(db,c.from_user.id)
+        if c.from_user.id in config.admin_ids or 'all' in perms: condition=''
+        elif 'orders' in perms and 'wallet' in perms: condition=''
+        elif 'wallet' in perms: condition=" AND kind IN ('topup','withdrawal','crypto_deposit','crypto_withdrawal')"
+        else: condition=" AND kind IN ('purchase','sell')"
+        rows=await db.fetchall(f"SELECT id,user_id,kind,item,quantity,total,status,details FROM orders WHERE status='pending'{condition} ORDER BY id DESC LIMIT 15")
         if not rows: await c.message.answer('سفارش در انتظار نداریم.',reply_markup=back())
         for r in rows:
             from bot.keyboards.common import admin_order
@@ -66,6 +105,49 @@ async def panel_actions(c,db,config,state):
         elif p:
             col='buy_enabled' if action=='togglebuy' else 'sell_enabled'; await db.execute(f'UPDATE prices SET {col}=? WHERE symbol=?',(0 if p[col] else 1,symbol))
         p=await db.price(symbol); await c.message.answer(f"تنظیم بروزرسانی شد: {symbol}",reply_markup=product_actions(symbol,p))
+    elif action=='staff':
+        rows=await db.fetchall('SELECT user_id,permissions FROM staff_admins ORDER BY user_id')
+        from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
+        kb=[[InlineKeyboardButton(text='➕ افزودن ادمین با آیدی عددی',callback_data='ap:staffadd')]]
+        for item in rows:
+            try: selected=set(json.loads(item['permissions'] or '[]'))
+            except (ValueError,TypeError): selected=set()
+            label='دسترسی کامل' if 'all' in selected else '، '.join(PERMISSIONS.get(x,x) for x in sorted(selected)) or 'بدون مجوز'
+            kb.append([InlineKeyboardButton(text=f"{item['user_id']} · {label[:45]}",callback_data=f"ap:staffedit:{item['user_id']}")])
+        kb.append([InlineKeyboardButton(text='بازگشت',callback_data='ap:home')])
+        await c.message.answer('برای هر ادمین می‌توانی چند مجوز انتخاب کنی. ADMIN_IDS همیشه مالک اصلی با دسترسی کامل می‌ماند.',reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    elif action=='staffadd':
+        await state.set_state(Flow.admin_input); await state.update_data(panel_action='staff_add_id')
+        await c.message.answer('آیدی عددی تلگرام ادمین جدید را بفرست:')
+    elif action=='staffedit':
+        uid=int(parts[2]); exists=await db.fetchone('SELECT user_id FROM staff_admins WHERE user_id=?',(uid,))
+        if not exists: return await c.answer('ادمین پیدا نشد.',show_alert=True)
+        selected=await staff_permissions(db,uid)
+        await state.set_state(Flow.admin_input); await state.update_data(panel_action='staff_permissions',staff_target=uid,staff_selected=sorted(selected))
+        await c.message.answer(f'مجوزهای ادمین {uid} را انتخاب کن؛ چند مورد قابل انتخاب است:',reply_markup=staff_permissions_keyboard(uid,selected))
+    elif action=='stafftoggle':
+        uid=int(parts[2]); permission_key=parts[3]
+        if permission_key!='all' and permission_key not in PERMISSIONS: return await c.answer('مجوز نامعتبر است.',show_alert=True)
+        data=await state.get_data()
+        if data.get('panel_action')!='staff_permissions' or data.get('staff_target')!=uid: return await c.answer('نشست ویرایش منقضی شده؛ از پنل دوباره وارد شو.',show_alert=True)
+        selected=set(data.get('staff_selected',[]))
+        if permission_key=='all': selected=set() if 'all' in selected else {'all'}
+        else:
+            selected.discard('all')
+            if permission_key in selected: selected.remove(permission_key)
+            else: selected.add(permission_key)
+        await state.update_data(staff_selected=sorted(selected))
+        await c.message.answer('مجوزهای انتخاب‌شده:',reply_markup=staff_permissions_keyboard(uid,selected))
+    elif action=='staffsave':
+        uid=int(parts[2]); data=await state.get_data()
+        if data.get('panel_action')!='staff_permissions' or data.get('staff_target')!=uid: return await c.answer('نشست ویرایش منقضی شده؛ از پنل دوباره وارد شو.',show_alert=True)
+        selected=set(data.get('staff_selected',[]))
+        if uid in config.admin_ids: return await c.answer('مالک اصلی قابل تغییر از این بخش نیست.',show_alert=True)
+        await db.execute('INSERT INTO staff_admins(user_id,permissions,added_by,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET permissions=excluded.permissions,added_by=excluded.added_by,created_at=excluded.created_at',(uid,json.dumps(sorted(selected)),c.from_user.id,now()))
+        await state.clear(); await c.message.answer('مجوزها ذخیره شدند.',reply_markup=back('staff'))
+    elif action=='staffremove':
+        uid=int(parts[2]); await db.execute('DELETE FROM staff_admins WHERE user_id=?',(uid,))
+        await state.clear(); await c.message.answer('دسترسی ادمین حذف شد.',reply_markup=back('staff'))
     elif action=='settings': await c.message.answer('تنظیمات قابل ویرایش را انتخاب کنید:',reply_markup=settings())
     elif action=='cards':
         from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
@@ -165,12 +247,12 @@ async def panel_actions(c,db,config,state):
         if u: await db.execute('UPDATE users SET blocked=? WHERE id=?',(0 if u['blocked'] else 1,uid))
         else: return await c.answer('کاربر یافت نشد',show_alert=True)
     elif action=='cancel':
-        await state.clear(); await c.message.answer('لغو شد.',reply_markup=admin_home())
+        await state.clear(); await c.message.answer('لغو شد.',reply_markup=await admin_home_for(db,config,c.from_user.id))
     await c.answer()
 
 @router.message(Flow.admin_product_description,lambda m:not (m.text or '').startswith('/'))
 async def save_product_description(m,state,db,config):
-    if not is_admin(m.from_user.id,config): return
+    if not await is_admin(m.from_user.id,config,db,'catalog'): return
     text=m.text or ''
     if not text.strip(): return await m.answer('توضیحات را به‌صورت متن بفرست.')
     if len(text)>1500: return await m.answer('توضیحات حداکثر ۱۵۰۰ نویسه باشد.')
@@ -187,9 +269,19 @@ async def save_product_description(m,state,db,config):
 
 @router.message(Flow.admin_input, lambda m: not (m.text or "").startswith("/"))
 async def admin_input(m,state,db,config):
-    if not is_admin(m.from_user.id,config): return
-    data=await state.get_data(); action=data.get('panel_action'); raw_text=m.text or ''; text=raw_text.strip()
+    data=await state.get_data(); action=data.get('panel_action')
+    permission='catalog' if action in ('setoverride','setmarkup','setfee') else 'settings' if action in ('menulabel','setting','inline_button_emoji') else 'users' if action in ('user_delta','user_delta_reason') else 'broadcast' if action=='broadcast' else 'all'
+    if action=='staff_add_id':
+        if m.from_user.id not in config.admin_ids: return
+    elif not await is_admin(m.from_user.id,config,db,permission): return
+    raw_text=m.text or ''; text=raw_text.strip()
     if not text: return await m.answer('لطفاً ورودی را به‌صورت متن ارسال کنید.')
+    if action=='staff_add_id':
+        if not text.isdecimal() or int(text)<=0: return await m.answer('آیدی باید عدد صحیح مثبت باشد.')
+        uid=int(text)
+        if uid in config.admin_ids: return await m.answer('این آیدی از قبل مالک اصلی و عضو ADMIN_IDS است.')
+        await state.update_data(panel_action='staff_permissions',staff_target=uid,staff_selected=[])
+        return await m.answer(f'مجوزهای آیدی {uid} را انتخاب کن؛ چند مورد قابل انتخاب است:',reply_markup=staff_permissions_keyboard(uid,[]))
     if action in ('setoverride','setmarkup','setfee'):
         try: value=float(text.replace(',',''))
         except ValueError: return await m.answer('مقدار باید عددی باشد.')
@@ -247,7 +339,7 @@ async def admin_input(m,state,db,config):
         except ValueError: return await m.answer('شناسه باید عددی باشد.')
         u=await db.fetchone('SELECT * FROM users WHERE id=?',(uid,))
         await state.clear()
-        if not u: return await m.answer('کاربر پیدا نشد.',reply_markup=admin_home())
+        if not u: return await m.answer('کاربر پیدا نشد.',reply_markup=await admin_home_for(db,config,m.from_user.id))
         from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
         kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='➕ افزایش موجودی',callback_data=f'ap:userdelta:{uid}:plus'),InlineKeyboardButton(text='➖ کاهش موجودی',callback_data=f'ap:userdelta:{uid}:minus')],[InlineKeyboardButton(text='🔒 مسدود/آزاد',callback_data=f'ap:userblock:{uid}')],[InlineKeyboardButton(text='بازگشت',callback_data='ap:home')]])
         await m.answer(f"{u['full_name']} | @{u['username'] or '-'}\nID: {uid}\nموجودی: {u['balance']:,.0f} ریال\nمسدود: {bool(u['blocked'])}",reply_markup=kb)
@@ -260,7 +352,7 @@ async def admin_input(m,state,db,config):
         await m.answer('دلیل تغییر موجودی را بنویس:')
     elif action=='user_delta_reason':
         ok=await db.change_balance(int(data['user_id']),float(data['delta']),text)
-        await state.clear(); await m.answer('موجودی با ثبت دفترکل تغییر کرد.' if ok else 'تغییر موجودی ممکن نشد (کاربر ناموجود یا مانده منفی).',reply_markup=admin_home())
+        await state.clear(); await m.answer('موجودی با ثبت دفترکل تغییر کرد.' if ok else 'تغییر موجودی ممکن نشد (کاربر ناموجود یا مانده منفی).',reply_markup=await admin_home_for(db,config,m.from_user.id))
     elif action=='broadcast':
         await state.clear(); users=await db.fetchall('SELECT id FROM users WHERE blocked=0'); sent=failed=0
         await m.answer(f'ارسال پیام به {len(users)} کاربر شروع شد…')
@@ -269,5 +361,5 @@ async def admin_input(m,state,db,config):
             try: await m.bot.send_message(u['id'],text); sent+=1
             except Exception: failed+=1
             await asyncio.sleep(.04)
-        await m.answer(f'ارسال پایان یافت. موفق: {sent} | ناموفق: {failed}',reply_markup=admin_home())
+        await m.answer(f'ارسال پایان یافت. موفق: {sent} | ناموفق: {failed}',reply_markup=await admin_home_for(db,config,m.from_user.id))
 

@@ -5,6 +5,7 @@ from bot.database.db import now
 from bot.states import Flow
 from bot.keyboards.common import menu
 from bot.services.emoji import send_text
+from bot.services.admin_access import is_allowed,recipients
 
 router=Router()
 
@@ -28,7 +29,7 @@ async def show_onboarding(message,db,user_id):
     if not row['phone']:
         await message.answer('برای ادامه، شماره تماس ایرانی خود را با دکمه‌ی زیر به‌صورت Contact تلگرام به اشتراک بگذارید. شماره‌های غیرایرانی پذیرفته نمی‌شوند.',reply_markup=contact_keyboard())
         return
-    await message.answer('✅ احراز هویت سطح ۱ فعال است. امکان ثبت درخواست شارژ ریالی دارید؛ برداشت برای سطح ۱ غیرفعال است. برای درخواست سطح ۲ از دکمه استفاده کنید.',reply_markup=await menu(db))
+    await message.answer('✅ احراز هویت سطح ۱ فعال است. امکان ثبت درخواست شارژ ریالی دارید؛ برداشت برای سطح ۱ غیرفعال است.',reply_markup=await menu(db))
     await message.answer('سطح ۲ پس از ارسال مدرک پوشانده‌شده و تأیید دستی ادمین فعال می‌شود.',reply_markup=kyc2_button())
 
 @router.callback_query(F.data=='kyc:accept')
@@ -67,33 +68,56 @@ async def request_level2(c,state,db):
     if pending:
         await c.answer('درخواست شما در انتظار بررسی ادمین است.',show_alert=True); return
     await state.set_state(Flow.kyc_photo)
-    await c.message.answer('یک عکس واضح از کارت ارسال کن، اما حتماً شماره‌ی کامل کارت، CVV2 و تاریخ انقضا را بپوشان؛ فقط نام صاحب کارت و ۴ رقم آخر دیده شود. عکس فقط برای ادمین‌های مجاز ارسال می‌شود. اطلاعات کامل کارت یا CVV را نفرست.',reply_markup=ReplyKeyboardRemove())
+    await c.message.answer('یک عکس واضح از کارت بفرست؛ شماره کامل کارت، CVV2 و تاریخ انقضا را حتماً بپوشان. فقط نام دارنده و ۴ رقم آخر دیده شود. شماره کامل کارت را در پیام تایپی هم نفرست؛ برای حفظ امنیت فقط نام کامل و ۴ رقم آخر را نگه می‌داریم. عکس فقط در تلگرام برای ادمین‌ها ارسال می‌شود و در دیتابیس ذخیره نمی‌شود.',reply_markup=ReplyKeyboardRemove())
     await c.answer()
 
 @router.message(Flow.kyc_photo)
-async def receive_level2_photo(m,state,db,config):
+async def receive_level2_photo(m,state,db):
     if not m.photo:
-        return await m.answer('فقط عکس کارت پوشانده‌شده پذیرفته می‌شود. شماره کامل، CVV2 و تاریخ انقضا باید پوشیده باشند.')
+        return await m.answer('فقط عکس پوشانده‌شده بفرست؛ شماره کامل، CVV2 و تاریخ انقضا باید پوشیده باشند.')
+    u=await db.fetchone('SELECT phone,kyc_level FROM users WHERE id=?',(m.from_user.id,))
+    if not u or not u['phone'] or u['kyc_level']>=2:
+        await state.clear(); return await m.answer('درخواست سطح ۲ در این وضعیت قابل ثبت نیست.')
+    await state.update_data(kyc_photo_file_id=m.photo[-1].file_id)
+    await state.set_state(Flow.kyc_cardholder)
+    await m.answer('نام و نام خانوادگی دارنده را دقیقاً مطابق کارت بنویس. شماره کارت کامل، CVV2 یا تاریخ انقضا را ارسال نکن.')
+
+@router.message(Flow.kyc_cardholder,lambda m:not (m.text or '').startswith('/'))
+async def receive_cardholder_name(m,state):
+    name=' '.join((m.text or '').split())
+    if not name or len(name)>100 or any(ch.isdigit() for ch in name):
+        return await m.answer('نام کامل دارنده کارت را فقط به‌صورت متن و بدون عدد بفرست.')
+    await state.update_data(kyc_cardholder_name=name)
+    await state.set_state(Flow.kyc_last4)
+    await m.answer('فقط ۴ رقم آخر کارت را بفرست (نه شماره کامل کارت).')
+
+@router.message(Flow.kyc_last4,lambda m:not (m.text or '').startswith('/'))
+async def receive_card_last4(m,state,db,config):
+    last4=re.sub(r'\D','',m.text or '')
+    if not re.fullmatch(r'\d{4}',last4): return await m.answer('دقیقاً ۴ رقم آخر کارت را بفرست؛ شماره کامل را نفرست.')
+    data=await state.get_data(); photo_id=data.get('kyc_photo_file_id'); name=data.get('kyc_cardholder_name')
+    if not photo_id or not name:
+        await state.clear(); return await m.answer('فرآیند از دسترس خارج شد؛ از حساب من درخواست احراز را دوباره شروع کن و عکس را مجدداً بفرست.')
     u=await db.fetchone('SELECT phone,kyc_level FROM users WHERE id=?',(m.from_user.id,))
     if not u or not u['phone'] or u['kyc_level']>=2:
         await state.clear(); return await m.answer('درخواست سطح ۲ در این وضعیت قابل ثبت نیست.')
     request_id=await db.create_kyc_request(m.from_user.id)
     if not request_id:
         await state.clear(); return await m.answer('یک درخواست سطح ۲ شما از قبل در انتظار بررسی است.')
+    await db.execute('UPDATE users SET bank_cardholder_name=?,bank_card_last4=? WHERE id=?',(name,last4,m.from_user.id))
     await state.clear()
-    await m.answer(f'درخواست سطح ۲ با شماره‌ی #{request_id} برای بررسی دستی ارسال شد. تا زمان تأیید، برداشت فعال نمی‌شود.',reply_markup=await menu(db))
-    for admin_id in config.admin_ids:
+    await m.answer(f'درخواست سطح ۲ #{request_id} برای بررسی دستی ارسال شد. نام دارنده و ۴ رقم آخر برای تطبیق نگه‌داری می‌شود؛ شماره کامل کارت ذخیره نمی‌شود.')
+    for admin_id in await recipients(db,config,'kyc'):
         try:
-            await m.bot.send_photo(admin_id,m.photo[-1].file_id,caption=f'درخواست احراز سطح ۲ #{request_id}\nکاربر: {m.from_user.id}\nشماره تأییدشده: {u["phone"]}\nمدرک باید فقط نام و ۴ رقم آخر را نشان دهد.',reply_markup=review_buttons(request_id))
+            await m.bot.send_photo(admin_id,photo_id,caption=f'درخواست احراز سطح ۲ #{request_id}\nکاربر: {m.from_user.id}\nشماره تأییدشده: {u["phone"]}\nنام دارنده کارت: {name}\n۴ رقم آخر کارت: {last4}\nتصویر باید شماره کامل، CVV2 و تاریخ انقضا را پوشانده داشته باشد.',reply_markup=review_buttons(request_id))
         except Exception:
-            # Do not tell the user it was delivered if an administrator could not receive the evidence.
             await db.execute("UPDATE kyc_requests SET status='delivery_failed' WHERE id=? AND status='pending'",(request_id,))
             await m.answer('ارسال امن به ادمین ناموفق شد؛ با پشتیبانی تماس بگیر و عکس را دوباره ارسال نکن.')
             return
 
 @router.callback_query(F.data.startswith('kyc:approve:') | F.data.startswith('kyc:reject:'))
 async def review_level2(c,db,config,state):
-    if c.from_user.id not in config.admin_ids:
+    if not await is_allowed(c.from_user.id,config,db,'kyc'):
         return await c.answer('دسترسی ندارید.',show_alert=True)
     action,raw_id=c.data.split(':')[1:]
     try: request_id=int(raw_id)

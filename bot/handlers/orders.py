@@ -4,6 +4,7 @@ from aiogram.types import CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButto
 from bot.keyboards.common import premium,admin_order
 from bot.states import Flow
 from bot.database.db import now
+from bot.services.admin_access import recipients
 from bot.services.pricing import round_to_thousand
 from bot.services.product_catalog import product_details,send_product_text
 
@@ -91,7 +92,7 @@ async def quantity(m,state):
     await m.answer(f'محصول: {data["item"]}{target}\nمبلغ نهایی: {total:,.0f} ریال\nروش پرداخت را انتخاب کن:',reply_markup=payment_keyboard())
 
 async def submit_order(message,user_id,state,db,config,data,method,details,receipt=None):
-    user=await db.fetchone('SELECT full_name,username,phone,kyc_level FROM users WHERE id=?',(user_id,))
+    user=await db.fetchone('SELECT full_name,username,phone,kyc_level,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
     oid=await db.create_order(user_id,'purchase',data['item'],data['quantity'],data['unit'],data['total'],method,details)
     await message.answer(f'✅ سفارش #{oid} ثبت شد و برای بررسی به مدیریت ارسال شد. نتیجه پس از بررسی اعلام می‌شود.')
     await state.clear()
@@ -103,8 +104,9 @@ async def submit_order(message,user_id,state,db,config,data,method,details,recei
              f'📦 محصول: {names.get(data["item"],data["item"])}\n🔢 تعداد: {data["quantity"]:g}\n'
              f'💰 مبلغ: {data["total"]:,.0f} ریال\n💳 پرداخت: {"کیف پول" if method=="wallet" else "دستی / رسید پیوست"}\n'
              f'🛡 احراز: سطح {user["kyc_level"] if user else 0}\n📱 تلفن تأییدشده: {user["phone"] if user and user["phone"] else "ندارد"}\n'
+             f'💳 دارنده کارت احراز: {user["bank_cardholder_name"] if user and user["bank_cardholder_name"] else "ثبت نشده"} | ۴ رقم آخر: {user["bank_card_last4"] if user and user["bank_card_last4"] else "ندارد"}\n'
              f'📝 توضیح: {details or "—"}\n🕓 زمان ثبت: {now()}')
-    for admin_id in config.admin_ids:
+    for admin_id in await recipients(db,config,'orders'):
         await message.bot.send_message(admin_id,caption,reply_markup=admin_order(oid))
         if receipt:
             try: await receipt.copy_to(admin_id,caption=f'📎 رسید سفارش #{oid} | کاربر {user_id}')

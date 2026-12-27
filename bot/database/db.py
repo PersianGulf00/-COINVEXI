@@ -6,7 +6,7 @@ def now(): return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 SCHEMA = """
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0, rules_accepted INTEGER NOT NULL DEFAULT 0, phone TEXT, kyc_level INTEGER NOT NULL DEFAULT 0, ton_balance REAL NOT NULL DEFAULT 0 CHECK(ton_balance>=0));
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT, full_name TEXT NOT NULL, created_at TEXT NOT NULL, balance REAL NOT NULL DEFAULT 0 CHECK(balance>=0), blocked INTEGER NOT NULL DEFAULT 0, rules_accepted INTEGER NOT NULL DEFAULT 0, phone TEXT, kyc_level INTEGER NOT NULL DEFAULT 0, ton_balance REAL NOT NULL DEFAULT 0 CHECK(ton_balance>=0), bank_cardholder_name TEXT, bank_card_last4 TEXT);
 CREATE TABLE IF NOT EXISTS transactions(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, amount REAL NOT NULL, balance_after REAL NOT NULL, reference TEXT, reason TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prices(symbol TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, markup REAL NOT NULL DEFAULT 10, fee REAL NOT NULL DEFAULT 5, override REAL, buy_enabled INTEGER NOT NULL DEFAULT 1, sell_enabled INTEGER NOT NULL DEFAULT 1, base_usd REAL NOT NULL DEFAULT 0, base_ton REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, item TEXT NOT NULL, quantity REAL NOT NULL, unit_price REAL NOT NULL, total REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending', payment_method TEXT, details TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, admin_id INTEGER, reject_reason TEXT);
@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS ticket_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kyc_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id),status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_by INTEGER,reviewed_at TEXT,reason TEXT);
 CREATE TABLE IF NOT EXISTS payment_cards(id INTEGER PRIMARY KEY AUTOINCREMENT,card_number TEXT NOT NULL,holder_name TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS staff_admins(user_id INTEGER PRIMARY KEY,permissions TEXT NOT NULL,added_by INTEGER NOT NULL,created_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_kyc_one_pending ON kyc_requests(user_id) WHERE status='pending';
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_tickets_user ON tickets(user_id);
@@ -27,7 +28,7 @@ class Database:
         async with aiosqlite.connect(self.path) as db:
             await db.executescript(SCHEMA); await db.commit()
             user_columns={r[1] for r in await (await db.execute("PRAGMA table_info(users)")).fetchall()}
-            for column,definition in (("rules_accepted","INTEGER NOT NULL DEFAULT 0"),("phone","TEXT"),("kyc_level","INTEGER NOT NULL DEFAULT 0"),("ton_balance","REAL NOT NULL DEFAULT 0 CHECK(ton_balance>=0)")):
+            for column,definition in (("rules_accepted","INTEGER NOT NULL DEFAULT 0"),("phone","TEXT"),("kyc_level","INTEGER NOT NULL DEFAULT 0"),("ton_balance","REAL NOT NULL DEFAULT 0 CHECK(ton_balance>=0)"),("bank_cardholder_name","TEXT"),("bank_card_last4","TEXT")):
                 if column not in user_columns: await db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
             kyc_columns={r[1] for r in await (await db.execute("PRAGMA table_info(kyc_requests)")).fetchall()}
             if 'reason' not in kyc_columns: await db.execute('ALTER TABLE kyc_requests ADD COLUMN reason TEXT')

@@ -11,6 +11,7 @@ from bot.services.product_catalog import product_details,send_product_text
 from bot.services.pricing import round_to_thousand
 from bot.services.emoji import send_text
 from bot.database.db import now
+from bot.services.admin_access import recipients
 router=Router()
 
 @router.message(CommandStart())
@@ -127,7 +128,7 @@ async def mediator_details(m,state,db,config):
              f'🛍 یوزرنیم خریدار: {buyer_username}\n🏷 یوزرنیم فروشنده: {seller_username}\n'
              f'👤 درخواست‌دهنده: {m.from_user.full_name} (ID: {m.from_user.id})\n'
              f'📝 توضیحات:\n{details}')
-    for admin_id in config.admin_ids:
+    for admin_id in await recipients(db,config,'tickets'):
         try: await m.bot.send_message(admin_id,summary)
         except Exception: logging.getLogger(__name__).exception('ارسال درخواست واسطه برای ادمین ناموفق بود')
 

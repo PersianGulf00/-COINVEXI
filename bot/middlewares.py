@@ -2,7 +2,7 @@ from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject,Message,CallbackQuery,InlineKeyboardMarkup
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware
 from aiogram.exceptions import TelegramBadRequest
-import logging
+import logging,json
 from bot.keyboards.common import menu
 from bot.handlers.kyc import contact_keyboard,kyc2_button
 from bot.filters.menu import DEFAULTS
@@ -27,6 +27,14 @@ class KycGateMiddleware(BaseMiddleware):
     async def __call__(self,handler,event:TelegramObject,data:dict):
         user=getattr(event,'from_user',None); db=data.get('db'); config=data.get('config')
         if not user or not db or (config and user.id in config.admin_ids): return await handler(event,data)
+        staff=await db.fetchone('SELECT permissions FROM staff_admins WHERE user_id=?',(user.id,))
+        try: staff_permissions=set(json.loads(staff['permissions'] or '[]')) if staff else set()
+        except (ValueError,TypeError): staff_permissions=set()
+        state=data.get('state'); current=await state.get_state() if state else None
+        admin_message=bool(isinstance(event,Message) and event.text and event.text.split(maxsplit=1)[0].split('@')[0] in ('/admin','/reply','/close','/balance','/user','/block','/unblock','/price','/rates','/toggle','/setdesc','/buttonemoji','/setting','/broadcast'))
+        admin_callback=bool(isinstance(event,CallbackQuery) and (event.data.startswith('ap:') or event.data.startswith('decide:') or event.data.startswith(('kyc:approve:','kyc:reject:'))))
+        if staff_permissions and (admin_message or admin_callback or (current and current.startswith('Flow:admin_')) or current=='Flow:kyc_reject_reason'):
+            return await handler(event,data)
         row=await db.fetchone('SELECT rules_accepted,phone FROM users WHERE id=?',(user.id,))
         if isinstance(event,Message):
             if event.text and event.text.startswith('/start'): return await handler(event,data)
@@ -41,7 +49,7 @@ class KycGateMiddleware(BaseMiddleware):
             user_level=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(user.id,))
             if user_level and int(user_level['kyc_level'] or 0)<2:
                 state=data.get('state'); current=await state.get_state() if state else None
-                if current and any(part in current for part in ('topup','topup_receipt','kyc_photo')):
+                if current and any(part in current for part in ('topup','topup_receipt','kyc_photo','kyc_cardholder','kyc_last4')):
                     return await handler(event,data)
                 if event.text and event.text.startswith(('/rules','/help')):
                     return await handler(event,data)

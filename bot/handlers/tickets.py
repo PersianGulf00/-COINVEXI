@@ -5,6 +5,7 @@ from bot.states import Flow
 from bot.database.db import now
 from bot.services.emoji import send_text
 from bot.filters.menu import MenuButton
+from bot.services.admin_access import recipients
 router=Router()
 @router.message(MenuButton("support"))
 async def support(m,db,config):
@@ -25,7 +26,7 @@ async def create(m,state,db,config):
     elif m.document: file_id=m.document.file_id; ft="document"
     await db.execute("INSERT INTO ticket_messages(ticket_id,sender_id,body,file_id,file_type,created_at) VALUES(?,?,?,?,?,?)",(tid,m.from_user.id,body,file_id,ft,now()))
     await m.answer(f"تیکت #{tid} ثبت شد."); await state.clear()
-    for a in config.admin_ids:
+    for a in await recipients(db,config,'tickets'):
         await m.bot.send_message(a,f"تیکت #{tid} از کاربر {m.from_user.id}: {body}\nبرای پاسخ: /reply {tid} متن")
         if file_id:
             if ft=="photo": await m.bot.send_photo(a,file_id,caption=f"تیکت #{tid}")

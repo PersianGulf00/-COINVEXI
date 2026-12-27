@@ -4,6 +4,7 @@ from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
 from bot.keyboards.common import wallet,admin_order
 from bot.states import Flow
 from bot.database.db import now
+from bot.services.admin_access import recipients
 from bot.filters.menu import MenuButton
 router=Router()
 
@@ -77,7 +78,7 @@ async def ton_topup_txid(m,state,db,config):
     summary=(f'💎 درخواست واریز TON #{oid}\nکاربر: {u["full_name"] if u else m.from_user.full_name}\n'
              f'شناسه کاربر: {m.from_user.id} | یوزرنیم: {username}\nمقدار: {amount:g} TON\nTXID: {txid}\n'
              'تأیید فقط پس از بررسی تراکنش در شبکه انجام شود.')
-    for admin in config.admin_ids: await m.bot.send_message(admin,summary,reply_markup=admin_order(oid))
+    for admin in await recipients(db,config,'wallet'): await m.bot.send_message(admin,summary,reply_markup=admin_order(oid))
 
 @router.message(Flow.topup, lambda m: not (m.text or "").startswith('/'))
 async def topup_amount(m,state,db):
@@ -97,7 +98,7 @@ async def topup_receipt(m,state,db,config):
              f'🆔 شناسه عددی کاربر: {m.from_user.id}\n🔗 یوزرنیم: {handle}\n📱 تلفن تأییدشده: {u["phone"] if u and u["phone"] else "ندارد"}\n'
              f'🛡 سطح احراز: {u["kyc_level"] if u else 0}\n💰 مبلغ: {data["amount"]:,.0f} ریال\n'
              f'📝 توضیح رسید: {info}\n🕓 زمان: {now()}')
-    for admin in config.admin_ids:
+    for admin in await recipients(db,config,'wallet'):
         await m.bot.send_message(admin,summary,reply_markup=admin_order(oid))
         if m.photo or m.document:
             try: await m.copy_to(admin,caption=f'📎 رسید شارژ #{oid} | شناسه کاربر: {m.from_user.id}')
@@ -151,7 +152,7 @@ async def withdraw_ton_address(m,state,db,config):
     summary=(f'💎 درخواست برداشت TON #{oid}\nکاربر: {u["full_name"] if u else m.from_user.full_name}\n'
              f'شناسه: {m.from_user.id} | یوزرنیم: {username}\nمقدار: {amount:g} TON\nآدرس مقصد: {address}\n'
              'پس از انتقال دستی، دکمه تأیید را بزنید؛ در رد درخواست TON رزروشده آزاد می‌شود.')
-    for admin in config.admin_ids: await m.bot.send_message(admin,summary,reply_markup=admin_order(oid))
+    for admin in await recipients(db,config,'wallet'): await m.bot.send_message(admin,summary,reply_markup=admin_order(oid))
 
 @router.message(Flow.withdraw_amount,lambda m:not (m.text or '').startswith('/'))
 async def withdraw_amount(m,state,db):
@@ -180,5 +181,5 @@ async def withdraw_sheba(m,state,db,config):
              f'🆔 شناسه عددی کاربر: {m.from_user.id}\n🔗 یوزرنیم: {handle}\n📱 تلفن تأییدشده: {u["phone"] if u and u["phone"] else "ندارد"}\n'
              f'🛡 سطح احراز: {u["kyc_level"] if u else 0}\n💰 مبلغ: {amount:,.0f} ریال\n💳 شماره کارت: {card_number}\n'
              f'⚠️ پرداخت خودکار نیست؛ ابتدا اطلاعات را بررسی و سپس انتقال بانکی را دستی انجام دهید.\n🕓 زمان: {now()}')
-    for admin_id in config.admin_ids:
+    for admin_id in await recipients(db,config,'wallet'):
         await m.bot.send_message(admin_id,summary,reply_markup=admin_order(oid))

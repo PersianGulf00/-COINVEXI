@@ -6,37 +6,42 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery
 from bot.states import Flow
 from bot.database.db import now
+from bot.services.admin_access import is_allowed,staff_permissions
 
 log = logging.getLogger(__name__)
 router = Router()
-def allowed(uid, config): return uid in config.admin_ids
+async def allowed(uid,config,db,permission='all'): return await is_allowed(uid,config,db,permission)
 
 @router.message(Command("admin"))
 async def panel(m, db, config):
-    if not allowed(m.from_user.id, config):
+    if not await allowed(m.from_user.id,config,db,'home'):
         return await m.answer(f"دسترسی پنل ندارید. شناسه تلگرام شما: {m.from_user.id}")
     from bot.keyboards.admin import admin_home
-    s=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets")
-    await m.answer(f"پنل مدیریت COINVEXISHOP\n\nکاربران: {s['users']} | سفارش‌های منتظر: {s['pending']} | تیکت‌های باز: {s['tickets']}\nیک بخش را انتخاب کن:",reply_markup=admin_home())
+    permissions=await staff_permissions(db,m.from_user.id); superadmin=m.from_user.id in config.admin_ids
+    if superadmin or 'all' in permissions:
+        s=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets")
+        text=f"پنل مدیریت COINVEXISHOP\n\nکاربران: {s['users']} | سفارش‌های منتظر: {s['pending']} | تیکت‌های باز: {s['tickets']}\nیک بخش را انتخاب کن:"
+    else: text='پنل همکاران؛ بخش مجاز را انتخاب کن:'
+    await m.answer(text,reply_markup=admin_home(permissions={'all'} if superadmin else permissions,superadmin=superadmin))
 
 @router.message(Command("user"))
 async def find_user(m, db, config):
-    if not allowed(m.from_user.id, config): return
+    if not await allowed(m.from_user.id,config,db,'users'): return
     try: uid=int(m.text.split(maxsplit=1)[1])
     except (ValueError,IndexError): return await m.answer("استفاده: /user <telegram_id>")
     u=await db.fetchone("SELECT * FROM users WHERE id=?",(uid,))
-    await m.answer(f"ID: {u['id']}\nنام: {u['full_name']}\nنام کاربری: @{u['username'] or 'ندارد'}\nموجودی: {u['balance']:,.0f} ریال\nموجودی TON: {u['ton_balance']:,.6f} TON\nمسدود: {'بله' if u['blocked'] else 'خیر'}\nثبت: {u['created_at']}" if u else "کاربر پیدا نشد.")
+    await m.answer(f"ID: {u['id']}\nنام: {u['full_name']}\nنام کاربری: @{u['username'] or 'ندارد'}\nموجودی: {u['balance']:,.0f} ریال\nموجودی TON: {u['ton_balance']:,.6f} TON\nدارنده کارت احراز: {u['bank_cardholder_name'] or 'ثبت نشده'} | ۴ رقم آخر: {u['bank_card_last4'] or 'ندارد'}\nمسدود: {'بله' if u['blocked'] else 'خیر'}\nثبت: {u['created_at']}" if u else "کاربر پیدا نشد.")
 
 @router.message(Command("balance"))
 async def balance(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'users'): return
     try: _,uid,delta,*reason=m.text.split(); uid=int(uid); delta=float(delta)
     except (ValueError,IndexError): return await m.answer("/balance <id> <مبلغ مثبت/منفی> <دلیل>")
     ok=await db.change_balance(uid,delta," ".join(reason) or "اصلاح ادمین")
     await m.answer("موجودی و دفترکل بروزرسانی شد." if ok else "کاربر ناموجود یا موجودی منفی می‌شود.")
 
 async def set_block(m, db, config, value):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'users'): return
     try: uid=int(m.text.split()[1])
     except (ValueError,IndexError): return await m.answer("شناسه کاربر را وارد کنید.")
     await db.execute("UPDATE users SET blocked=? WHERE id=?",(value,uid)); await m.answer("انجام شد.")
@@ -47,7 +52,7 @@ async def unblock(m,db,config): await set_block(m,db,config,0)
 
 @router.message(Command("price"))
 async def set_price(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'catalog'): return
     try: _,symbol,value=m.text.split(); value=float(value)
     except (ValueError,IndexError): return await m.answer("/price <SYMBOL> <قیمت>")
     if value<0: return await m.answer("قیمت منفی مجاز نیست.")
@@ -60,7 +65,7 @@ async def set_price(m,db,config):
 
 @router.message(Command("rates"))
 async def rates(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'catalog'): return
     try: _,symbol,markup,fee=m.text.split(); markup=float(markup); fee=float(fee)
     except (ValueError,IndexError): return await m.answer("/rates <SYMBOL> <markup%> <fee%>")
     if min(markup,fee)<0 or max(markup,fee)>500: return await m.answer("درصد باید بین صفر تا ۵۰۰ باشد.")
@@ -68,7 +73,7 @@ async def rates(m,db,config):
 
 @router.message(Command("toggle"))
 async def toggle(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'catalog'): return
     try: _,symbol,side,value=m.text.split(); symbol=symbol.upper(); value=int(value.lower() in ('on','1','yes'))
     except ValueError: return await m.answer("/toggle <SYMBOL> <buy|sell> <on|off>")
     except Exception: return await m.answer("/toggle <SYMBOL> <buy|sell> <on|off>")
@@ -79,7 +84,7 @@ async def toggle(m,db,config):
 
 @router.message(Command('setdesc'))
 async def set_product_description(m,state,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'catalog'): return
     try: symbol=m.text.split(maxsplit=1)[1].strip().upper()
     except IndexError: return await m.answer('فرمت: /setdesc TON | TRX | STARS | PREMIUM_3M | PREMIUM_6M | PREMIUM_12M')
     valid={'TON','TRX','STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M'}
@@ -89,20 +94,20 @@ async def set_product_description(m,state,config):
 
 @router.message(Command('buttonemoji'))
 async def set_global_inline_emoji(m,state,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'settings'): return
     await state.set_state(Flow.admin_input); await state.update_data(panel_action='inline_button_emoji')
     await m.answer('یک پیام متنی بفرست که داخلش خود Custom Emoji تلگرام باشد. شناسه‌ی entity خودکار برای آیکن همه‌ی دکمه‌های داخل پیام ذخیره می‌شود؛ ایموجی Unicode عادی کافی نیست.')
 
 @router.message(Command("setting"))
 async def setting(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'settings'): return
     try: _,key,value=m.text.split(maxsplit=2)
     except ValueError: return await m.answer("/setting <support_username|support_message|welcome|rules|payment_info> <value>")
     await db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,value)); await m.answer("تنظیم ذخیره شد.")
 
 @router.message(Command("reply"))
 async def reply(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'tickets'): return
     try: _,tid,text=m.text.split(maxsplit=2); tid=int(tid)
     except ValueError: return await m.answer("/reply <ticket_id> <متن پاسخ>")
     t=await db.fetchone("SELECT * FROM tickets WHERE id=?",(tid,))
@@ -115,7 +120,7 @@ async def reply(m,db,config):
 
 @router.message(Command("close"))
 async def close(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'tickets'): return
     try: tid=int(m.text.split()[1])
     except (ValueError,IndexError): return await m.answer("/close <ticket_id>")
     t=await db.fetchone("SELECT user_id FROM tickets WHERE id=?",(tid,))
@@ -124,7 +129,7 @@ async def close(m,db,config):
 
 @router.message(Command("broadcast"))
 async def broadcast(m,db,config):
-    if not allowed(m.from_user.id,config): return
+    if not await allowed(m.from_user.id,config,db,'broadcast'): return
     text=m.text.partition(' ')[2].strip()
     if not text: return await m.answer("/broadcast <متن پیام>")
     users=await db.fetchall("SELECT id FROM users WHERE blocked=0")
@@ -137,11 +142,12 @@ async def broadcast(m,db,config):
 
 @router.callback_query(F.data.startswith("decide:"))
 async def decide(c,db,config,state):
-    if not allowed(c.from_user.id,config): return await c.answer("دسترسی ندارید",show_alert=True)
     try: _,action,oid=c.data.split(":"); oid=int(oid)
     except ValueError: return await c.answer("درخواست نامعتبر است",show_alert=True)
     row=await db.fetchone("SELECT * FROM orders WHERE id=?",(oid,))
     if not row or row['status']!='pending': return await c.answer("قبلاً بررسی شده است",show_alert=True)
+    permission='wallet' if row['kind'] in ('topup','withdrawal','crypto_deposit','crypto_withdrawal') else 'orders'
+    if not await allowed(c.from_user.id,config,db,permission): return await c.answer("دسترسی ندارید",show_alert=True)
     if action == 'no':
         await state.set_state(Flow.admin_reject); await state.update_data(order_id=oid)
         await c.message.answer(f"دلیل رد سفارش #{oid} را در یک پیام بفرستید؛ برای لغو /cancel را بزنید.")

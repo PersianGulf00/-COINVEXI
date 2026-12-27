@@ -4,6 +4,7 @@ from aiogram.filters import Command
 from aiogram.types import Message
 from bot.database.db import now
 from bot.states import Flow
+from bot.services.admin_access import is_allowed
 log=logging.getLogger(__name__)
 router=Router()
 @router.message(Command('cancel'), Flow.admin_reject)
@@ -15,7 +16,7 @@ async def cancel_kyc_reject(m,state):
 
 @router.message(Flow.kyc_reject_reason,lambda m:not (m.text or '').startswith('/'))
 async def kyc_reject_reason(m,state,db,config):
-    if m.from_user.id not in config.admin_ids: return
+    if not await is_allowed(m.from_user.id,config,db,'kyc'): return
     reason=(m.text or '').strip()
     if not reason: return await m.answer('دلیل رد را به‌صورت متن بنویس.')
     if len(reason)>1000: return await m.answer('دلیل رد حداکثر ۱۰۰۰ نویسه باشد.')
@@ -28,13 +29,14 @@ async def kyc_reject_reason(m,state,db,config):
     await m.answer(f'درخواست احراز #{request_id} رد شد و دلیل برای کاربر ارسال شد.')
 @router.message(Flow.admin_reject, lambda m: not (m.text or "").startswith("/"))
 async def reject_reason(m,state,db,config):
-    if m.from_user.id not in config.admin_ids: return
     reason=(m.text or m.caption or '').strip()
     if not reason: return await m.answer('لطفاً دلیل را به‌صورت متن ارسال کنید.')
     data=await state.get_data(); oid=int(data['order_id'])
     row=await db.fetchone('SELECT * FROM orders WHERE id=? AND status=\'pending\'',(oid,))
     if not row:
         await state.clear(); return await m.answer('سفارش دیگر در انتظار بررسی نیست.')
+    permission='wallet' if row['kind'] in ('topup','withdrawal','crypto_deposit','crypto_withdrawal') else 'orders'
+    if not await is_allowed(m.from_user.id,config,db,permission): return await m.answer('برای رد این نوع درخواست دسترسی ندارید.')
     if row['kind']=='topup': result=await db.decide_topup(oid,m.from_user.id,False,reason)
     elif row['kind']=='purchase': result=await db.settle_wallet_order(oid,m.from_user.id,False,reason)
     elif row['kind']=='withdrawal': result=await db.review_withdrawal(oid,m.from_user.id,False,reason)

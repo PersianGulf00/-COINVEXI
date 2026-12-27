@@ -2,6 +2,7 @@ from aiogram import Router,F
 from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
 from bot.states import Flow
 from bot.services.pricing import round_to_thousand
+from bot.services.admin_access import recipients
 router=Router()
 @router.callback_query(F.data.startswith("sell:"))
 async def choose(c,state,db):
@@ -26,7 +27,7 @@ async def info(m,state,db,config):
     oid=await db.create_order(m.from_user.id,"sell",d["symbol"],d["quantity"],d["rate"],round_to_thousand(d["quantity"]*d["rate"]),method,text)
     await m.answer(f"درخواست فروش #{oid} در صف بررسی دستی است. مبلغ کیف پول تنها پس از تایید ادمین ثبت می‌شود."); await state.clear()
     from bot.keyboards.common import admin_order
-    for a in config.admin_ids:
+    for a in await recipients(db,config,'orders'):
         await m.bot.send_message(a,f"فروش ارز #{oid} کاربر {m.from_user.id}: {d['quantity']} {d['symbol']}، مبلغ {round_to_thousand(d['quantity']*d['rate']):,.0f} ریال\n{text}",reply_markup=admin_order(oid))
         if m.photo or m.document:
             try: await m.copy_to(a)
