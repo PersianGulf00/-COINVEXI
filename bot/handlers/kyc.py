@@ -6,6 +6,7 @@ from bot.states import Flow
 from bot.keyboards.common import menu
 from bot.services.emoji import send_text
 from bot.services.admin_access import is_allowed,recipients
+from bot.services.kyc_storage import store_telegram_photo
 
 router=Router()
 log=logging.getLogger(__name__)
@@ -118,8 +119,14 @@ async def receive_card_last4(m,state,db,config):
     if not request_id:
         await state.clear(); return await m.answer('یک درخواست سطح ۲ شما از قبل در انتظار بررسی است.')
     await db.execute('UPDATE users SET bank_cardholder_name=?,bank_card_last4=? WHERE id=?',(name,last4,m.from_user.id))
-    # Keep only Telegram's opaque file reference; image bytes are never written to DB or disk.
     await db.execute('UPDATE kyc_requests SET photo_file_id=? WHERE id=?',(photo_id,request_id))
+    try:
+        await store_telegram_photo(m.bot,db,request_id,photo_id)
+    except Exception:
+        log.exception('Could not persist KYC photo for request_id=%s',request_id)
+        await db.execute("UPDATE kyc_requests SET status='delivery_failed' WHERE id=? AND status='pending'",(request_id,))
+        await state.clear()
+        return await m.answer('ذخیره امن عکس احراز ناموفق شد؛ درخواست برای بررسی ارسال نشد. لطفاً بعداً عکس پوشانده‌شده را دوباره ارسال کن.')
     admin_ids=await recipients(db,config,'kyc')
     sent,failed=await notify_kyc_admins(m.bot,admin_ids,request_id)
     await state.clear()

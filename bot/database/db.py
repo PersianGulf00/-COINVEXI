@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id 
 CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ticket_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL REFERENCES tickets(id), sender_id INTEGER NOT NULL, body TEXT, file_id TEXT, file_type TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS kyc_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id),status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_by INTEGER,reviewed_at TEXT,reason TEXT,photo_file_id TEXT);
+CREATE TABLE IF NOT EXISTS kyc_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id),status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_by INTEGER,reviewed_at TEXT,reason TEXT,photo_file_id TEXT,photo_path TEXT);
 CREATE TABLE IF NOT EXISTS payment_cards(id INTEGER PRIMARY KEY AUTOINCREMENT,card_number TEXT NOT NULL,holder_name TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_admins(user_id INTEGER PRIMARY KEY,permissions TEXT NOT NULL,added_by INTEGER NOT NULL,created_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_kyc_one_pending ON kyc_requests(user_id) WHERE status='pending';
@@ -35,6 +35,7 @@ class Database:
             kyc_columns={r[1] for r in await (await db.execute("PRAGMA table_info(kyc_requests)")).fetchall()}
             if 'reason' not in kyc_columns: await db.execute('ALTER TABLE kyc_requests ADD COLUMN reason TEXT')
             if 'photo_file_id' not in kyc_columns: await db.execute('ALTER TABLE kyc_requests ADD COLUMN photo_file_id TEXT')
+            if 'photo_path' not in kyc_columns: await db.execute('ALTER TABLE kyc_requests ADD COLUMN photo_path TEXT')
             await db.commit()
             columns={r[1] for r in await (await db.execute("PRAGMA table_info(prices)")).fetchall()}
             if "base_usd" not in columns:

@@ -7,6 +7,7 @@ from bot.database.db import now
 from bot.filters.menu import DEFAULTS, DEFAULT_COLORS
 from bot.services.menu_layout import get_layout, save_layout
 from bot.services.product_catalog import DEFAULT_DESCRIPTIONS,COMMANDS
+from bot.services.kyc_storage import kyc_photo_path,store_photo_bytes,MAX_KYC_PHOTO_BYTES
 
 ROOT=os.path.join(os.path.dirname(__file__),'web')
 COOKIE='coinvexi_owner'
@@ -65,7 +66,7 @@ def create_app(db, cfg):
         user=await db.fetchone('SELECT id,username,full_name,created_at,balance,ton_balance,blocked,rules_accepted,phone,kyc_level,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
         if not user: return web.json_response({'error':'کاربر پیدا نشد'},status=404)
         orders=await db.fetchall('SELECT id,kind,item,quantity,unit_price,total,status,payment_method,details,created_at,updated_at,reject_reason FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50',(user_id,))
-        kyc=await db.fetchall('SELECT id,status,created_at,reviewed_at,reviewed_by,reason,(photo_file_id IS NOT NULL AND photo_file_id!=\'\') AS photo_available FROM kyc_requests WHERE user_id=? ORDER BY id DESC LIMIT 20',(user_id,))
+        kyc=await db.fetchall('SELECT id,status,created_at,reviewed_at,reviewed_by,reason,((photo_file_id IS NOT NULL AND photo_file_id!=\'\') OR (photo_path IS NOT NULL AND photo_path!=\'\')) AS photo_available FROM kyc_requests WHERE user_id=? ORDER BY id DESC LIMIT 20',(user_id,))
         transactions=await db.fetchall('SELECT id,kind,amount,balance_after,reference,reason,created_at FROM transactions WHERE user_id=? ORDER BY id DESC LIMIT 50',(user_id,))
         tickets=await db.fetchall('SELECT id,status,created_at,updated_at FROM tickets WHERE user_id=? ORDER BY id DESC LIMIT 30',(user_id,))
         messages=await db.fetchall('SELECT tm.ticket_id,tm.sender_id,tm.body,tm.file_type,tm.created_at FROM ticket_messages tm JOIN tickets t ON t.id=tm.ticket_id WHERE t.user_id=? ORDER BY tm.id DESC LIMIT 50',(user_id,))
@@ -73,8 +74,12 @@ def create_app(db, cfg):
     async def user_kyc_photo(req):
         try: user_id=int(req.match_info['user_id']); request_id=int(req.match_info['request_id'])
         except ValueError: return web.json_response({'error':'شناسه نامعتبر است'},status=400)
-        row=await db.fetchone('SELECT photo_file_id FROM kyc_requests WHERE id=? AND user_id=?',(request_id,user_id))
-        if not row or not row['photo_file_id']: return web.json_response({'error':'تصویر برای این درخواست در دسترس نیست'},status=404)
+        row=await db.fetchone('SELECT photo_file_id,photo_path FROM kyc_requests WHERE id=? AND user_id=?',(request_id,user_id))
+        if not row: return web.json_response({'error':'تصویر برای این درخواست در دسترس نیست'},status=404)
+        path=kyc_photo_path(db,request_id)
+        if path.is_file() and path.stat().st_size>0:
+            return web.FileResponse(path,headers={'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff'})
+        if not row['photo_file_id']: return web.json_response({'error':'تصویر برای این درخواست در دسترس نیست'},status=404)
         bot_token=os.getenv('BOT_TOKEN','').strip()
         if not bot_token: return web.json_response({'error':'دریافت تصویر از تلگرام پیکربندی نشده است'},status=503)
         timeout=aiohttp.ClientTimeout(total=25)
@@ -87,10 +92,12 @@ def create_app(db, cfg):
                     file_path=result['result']['file_path']
                 async with session.get(f'https://api.telegram.org/file/bot{bot_token}/{file_path}') as response:
                     if response.status!=200: return web.json_response({'error':'دریافت تصویر ناموفق بود'},status=502)
-                    body=await response.content.read(20*1024*1024+1)
-                    if len(body)>20*1024*1024: return web.json_response({'error':'حجم تصویر بیش از حد مجاز است'},status=413)
+                    body=await response.content.read(MAX_KYC_PHOTO_BYTES+1)
+                    if len(body)>MAX_KYC_PHOTO_BYTES: return web.json_response({'error':'حجم تصویر بیش از حد مجاز است'},status=413)
                     content_type=response.headers.get('Content-Type','image/jpeg').split(';',1)[0]
                     if not content_type.startswith('image/'): return web.json_response({'error':'فایل دریافتی تصویر نیست'},status=415)
+                    stored=store_photo_bytes(db,request_id,body)
+                    await db.execute('UPDATE kyc_requests SET photo_path=? WHERE id=?',(str(stored),request_id))
                     return web.Response(body=body,content_type=content_type,headers={'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff'})
         except Exception:
             return web.json_response({'error':'اتصال امن به تلگرام برای دریافت تصویر ناموفق بود'},status=502)
