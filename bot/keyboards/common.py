@@ -21,8 +21,9 @@ def products(): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButt
 def admin_order(oid): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="✅ تایید",callback_data=f"decide:yes:{oid}"),InlineKeyboardButton(text="❌ رد",callback_data=f"decide:no:{oid}")]])
 def premium(): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=x,callback_data=f"buy:PREMIUM_{m}M") for x,m in (("۳ ماهه",3),("۶ ماهه",6),("۱۲ ماهه",12))]])
 def wallet(kyc_level=0):
-    rows=[[InlineKeyboardButton(text="➕ شارژ حساب",callback_data="topup:menu")]]
-    if int(kyc_level or 0)>=2: rows.append([InlineKeyboardButton(text="🏦 برداشت",callback_data="withdraw:menu")])
-    if int(kyc_level or 0)>=2: rows.append([InlineKeyboardButton(text="📑 تاریخچه",callback_data="history")])
+    rows=[[InlineKeyboardButton(text="➕ شارژ ریالی",callback_data="topup:fiat"),InlineKeyboardButton(text="💎 واریز TON",callback_data="topup:ton")]]
+    if int(kyc_level or 0)>=2:
+        rows.append([InlineKeyboardButton(text="🏦 برداشت ریالی",callback_data="withdraw:fiat"),InlineKeyboardButton(text="💎 برداشت TON",callback_data="withdraw:ton")])
+        rows.append([InlineKeyboardButton(text="📑 تاریخچه",callback_data="history")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 def ticket(): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="تیکت جدید",callback_data="ticket:new"),InlineKeyboardButton(text="تیکت‌های من",callback_data="ticket:list")]])

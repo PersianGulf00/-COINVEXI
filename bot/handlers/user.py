@@ -2,7 +2,7 @@ from aiogram import Router,F
 from aiogram.filters import Command,CommandStart
 from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
 from aiogram.exceptions import TelegramBadRequest
-import logging,re
+import logging,re,html
 from bot.keyboards.common import menu,products,premium as premium_keyboard,ticket
 from bot.filters.menu import MenuButton
 from bot.states import Flow
@@ -57,23 +57,25 @@ async def stars(m,db):
 
 @router.message(MenuButton('account'))
 async def account(m,db):
-    user=await db.fetchone('SELECT balance,blocked,kyc_level,username,full_name,created_at FROM users WHERE id=?',(m.from_user.id,))
+    user=await db.fetchone('SELECT balance,ton_balance,blocked,kyc_level,username,full_name,created_at FROM users WHERE id=?',(m.from_user.id,))
     if not user: return await m.answer('برای ساخت حساب /start را بزنید.')
     stats=await db.fetchone("SELECT COUNT(*) AS purchases,COALESCE(SUM(total),0) AS spent FROM orders WHERE user_id=? AND kind='purchase' AND status='approved'",(m.from_user.id,))
     username='@'+user['username'] if user['username'] else 'تنظیم نشده'
     level=int(user['kyc_level'] or 0)
-    text=(f"👤 حساب کاربری COINVEXI\n"
+    text=(f"<b>👤 حساب کاربری COINVEXI</b>\n"
           f"━━━━━━━━━━━━━━━━━━\n"
-          f"🪪 نام: {user['full_name']}\n"
-          f"🆔 آیدی عددی: {m.from_user.id}\n"
-          f"🔗 یوزرنیم: {username}\n"
-          f"🛡 سطح احراز: {level}\n"
+          f"🪪 نام: {html.escape(user['full_name'])}\n"
+          f"🆔 آیدی عددی: <code>{m.from_user.id}</code>\n"
+          f"🔗 یوزرنیم: {html.escape(username)}\n"
+          f"🛡 سطح احراز: <b>{level}</b>\n"
           f"━━━━━━━━━━━━━━━━━━\n"
-          f"🛍 خریدهای موفق: {stats['purchases']}\n"
-          f"💳 مجموع خریدهای موفق: {stats['spent']:,.0f} ریال\n"
-          f"👛 موجودی کیف پول: {user['balance']:,.0f} ریال\n"
-          f"📌 وضعیت حساب: {'مسدود' if user['blocked'] else 'فعال'}")
-    await m.answer(text,reply_markup=kyc2_button() if level<2 else None)
+          f"🛍 خریدهای موفق: <b>{stats['purchases']}</b>\n"
+          f"💳 مجموع خرید موفق: <b>{stats['spent']:,.0f} ریال</b>\n"
+          f"━━━━━━━━━━━━━━━━━━\n"
+          f"💵 موجودی ریالی: <b>{user['balance']:,.0f} ریال</b>\n"
+          f"💎 موجودی TON: <b>{user['ton_balance']:,.6f} TON</b>\n"
+          f"📌 وضعیت حساب: <b>{'مسدود' if user['blocked'] else 'فعال'}</b>")
+    await m.answer(text,parse_mode='HTML',reply_markup=kyc2_button() if level<2 else None)
 
 @router.message(MenuButton('mediator'))
 async def mediator(m):

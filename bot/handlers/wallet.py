@@ -1,4 +1,4 @@
-import re
+import re,html
 from aiogram import Router,F
 from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
 from bot.keyboards.common import wallet,admin_order
@@ -9,8 +9,21 @@ router=Router()
 
 @router.message(MenuButton("wallet"))
 async def show(m,db):
-    u=await db.fetchone("SELECT balance,ton_balance,kyc_level FROM users WHERE id=?",(m.from_user.id,))
-    await m.answer(f"موجودی ریالی: {u['balance']:,.0f} ریال\nموجودی TON: {u['ton_balance']:,.6f} TON\nسطح احراز: {u['kyc_level']}",reply_markup=wallet(u['kyc_level']))
+    u=await db.fetchone("SELECT balance,ton_balance,kyc_level,full_name,username FROM users WHERE id=?",(m.from_user.id,))
+    stats=await db.fetchone("SELECT COUNT(*) AS purchases,COALESCE(SUM(total),0) AS spent FROM orders WHERE user_id=? AND kind='purchase' AND status='approved'",(m.from_user.id,))
+    username='@'+u['username'] if u['username'] else 'تنظیم نشده'
+    level=int(u['kyc_level'] or 0)
+    text=(f"<b>💼 کیف پول COINVEXI</b>\n"
+          f"سلام {html.escape(u['full_name'])} 👋\n"
+          f"🆔 <code>{m.from_user.id}</code>  ·  🔗 {html.escape(username)}\n"
+          f"🛡 سطح احراز: <b>{level}</b>\n"
+          f"━━━━━━━━━━━━━━━━━━\n"
+          f"💵 موجودی ریالی\n<b>{u['balance']:,.0f} ریال</b>\n\n"
+          f"💎 موجودی TON\n<b>{u['ton_balance']:,.6f} TON</b>\n"
+          f"━━━━━━━━━━━━━━━━━━\n"
+          f"🛍 خریدهای موفق: <b>{stats['purchases']}</b>\n"
+          f"💳 مجموع خرید موفق: <b>{stats['spent']:,.0f} ریال</b>")
+    await m.answer(text,parse_mode='HTML',reply_markup=wallet(level))
 
 @router.callback_query(F.data=="history")
 async def history(c,db):
