@@ -137,7 +137,6 @@ async def sell_ton(m):
     await m.answer('ارزی که می‌خواهید به ربات بفروشید انتخاب کنید:',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='TON / GRAM',callback_data='sell:TON'),InlineKeyboardButton(text='TRX',callback_data='sell:TRX')]]))
 
 @router.message(MenuButton('number'))
-@router.message(MenuButton('star_gift'))
 @router.message(MenuButton('star_action'))
 @router.message(MenuButton('points'))
 @router.message(MenuButton('miniapp'))

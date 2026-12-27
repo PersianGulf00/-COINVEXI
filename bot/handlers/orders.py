@@ -1,11 +1,13 @@
 import re
 from aiogram import Router,F
 from aiogram.types import CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButton,ReplyKeyboardMarkup,KeyboardButton,ReplyKeyboardRemove
+from bot.filters.menu import MenuButton
 from bot.keyboards.common import premium,admin_order
 from bot.states import Flow
 from bot.database.db import now
 from bot.services.admin_access import recipients
-from bot.services.pricing import round_to_thousand
+from bot.services.pricing import round_to_thousand,selling_price
+from bot.services.star_gifts import STAR_GIFTS,GIFT_BY_KEY,GIFT_BY_ITEM
 from bot.services.order_prompts import send_prompt
 
 router=Router()
@@ -17,6 +19,43 @@ def recipient_keyboard():
 
 def payment_keyboard(wallet_label='💳 پرداخت از کیف پول',manual_label='🏦 پرداخت دستی / ارسال رسید',wallet_emoji=None,manual_emoji=None):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=wallet_label,callback_data='orderpay:wallet',icon_custom_emoji_id=wallet_emoji or None)],[InlineKeyboardButton(text=manual_label,callback_data='orderpay:manual',icon_custom_emoji_id=manual_emoji or None)]])
+
+async def configured_payment_keyboard(db):
+    wallet=await db.fetchone("SELECT value FROM settings WHERE key='order_wallet_button'")
+    manual=await db.fetchone("SELECT value FROM settings WHERE key='order_manual_button'")
+    wallet_emoji=await db.fetchone("SELECT value FROM settings WHERE key='order_wallet_button_emoji'")
+    manual_emoji=await db.fetchone("SELECT value FROM settings WHERE key='order_manual_button_emoji'")
+    return payment_keyboard(wallet['value'] if wallet and wallet['value'] else '💳 پرداخت از کیف پول',manual['value'] if manual and manual['value'] else '🏦 پرداخت دستی / ارسال رسید',wallet_emoji['value'] if wallet_emoji else None,manual_emoji['value'] if manual_emoji else None)
+
+@router.message(MenuButton('star_gift'))
+async def show_star_gifts(m,db):
+    stars=await db.price('STARS')
+    if not stars or not stars['buy_enabled']:
+        return await m.answer('فروش گیفت استارزی فعلاً غیرفعال است.')
+    rows=[[InlineKeyboardButton(text=f'{name} · {count} ⭐',callback_data=f'gift:select:{key}')] for key,name,count in STAR_GIFTS]
+    await m.answer('🎁 گیفت‌های تلگرام\nقیمت هر هدیه برحسب Stars درج شده؛ معادل ریالی با نرخ فعلی استارز هنگام ثبت سفارش نمایش داده می‌شود. برای سفارش فقط یوزرنیم گیرنده را وارد کن. ارسال هدیه پس از بررسی ادمین و به‌صورت دستی انجام می‌شود.',reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+@router.callback_query(F.data.startswith('gift:select:'))
+async def select_star_gift(c,state,db):
+    key=c.data.rsplit(':',1)[-1]; gift=GIFT_BY_KEY.get(key); stars=await db.price('STARS')
+    if not gift or not stars or not stars['buy_enabled']:
+        return await c.answer('این هدیه فعلاً در دسترس نیست.',show_alert=True)
+    unit=round_to_thousand(gift['stars']*selling_price(stars))
+    await state.update_data(item=gift['item'],unit=unit,quantity=1,gift_stars=gift['stars'],gift_name=gift['name'])
+    await state.set_state(Flow.star_gift_username)
+    await c.message.answer(f"{gift['name']} · {gift['stars']} ⭐\nیوزرنیم تلگرام گیرنده را با یا بدون @ بفرست. معادل ریالی: {unit:,.0f} ریال.")
+    await c.answer()
+
+@router.message(Flow.star_gift_username,lambda m:not (m.text or '').startswith('/'))
+async def star_gift_username(m,state,db):
+    username=(m.text or '').strip().lstrip('@')
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}',username):
+        return await m.answer('یوزرنیم معتبر تلگرام را بفرست (۵ تا ۳۲ نویسه؛ بدون لینک).')
+    data=await state.get_data(); data.update(target_username='@'+username,quantity=1)
+    data['total']=round_to_thousand(data['unit'])
+    await state.update_data(**data); await state.set_state(Flow.details)
+    target=f"\nیوزرنیم گیرنده: @{username} | قیمت گیفت: {data['gift_stars']} ⭐"
+    await send_prompt(m,db,'order_checkout',{'item':f"{data['gift_name']} ({data['gift_stars']} ⭐)",'target':target,'total':f"{data['total']:,.0f}"},reply_markup=await configured_payment_keyboard(db))
 
 @router.callback_query(F.data=='premium')
 async def premium_cb(c):
@@ -99,23 +138,21 @@ async def quantity(m,state,db):
     await state.update_data(quantity=q,total=total); await state.set_state(Flow.details)
     target=(f"\nیوزرنیم سفارش: {data['target_username']}" if data.get('target_username') else '')
     if data.get('target_wallet_address'): target+=f"\nآدرس کیف پول مقصد: {data['target_wallet_address']}"
-    wallet=await db.fetchone("SELECT value FROM settings WHERE key='order_wallet_button'")
-    manual=await db.fetchone("SELECT value FROM settings WHERE key='order_manual_button'")
-    wallet_emoji=await db.fetchone("SELECT value FROM settings WHERE key='order_wallet_button_emoji'")
-    manual_emoji=await db.fetchone("SELECT value FROM settings WHERE key='order_manual_button_emoji'")
-    wallet_label=wallet['value'] if wallet and wallet['value'] else '💳 پرداخت از کیف پول'
-    manual_label=manual['value'] if manual and manual['value'] else '🏦 پرداخت دستی / ارسال رسید'
-    values={'item':data['item'],'target':target,'total':f'{total:,.0f}'}
-    try:
-        await send_prompt(m,db,'order_checkout',values,reply_markup=payment_keyboard(wallet_label,manual_label,wallet_emoji['value'] if wallet_emoji else None,manual_emoji['value'] if manual_emoji else None))
+    values={'item':data.get('gift_name',data['item']),'target':target,'total':f'{total:,.0f}'}
+    markup=await configured_payment_keyboard(db)
+    try: await send_prompt(m,db,'order_checkout',values,reply_markup=markup)
     except Exception as exc:
         from aiogram.exceptions import TelegramBadRequest
-        if not isinstance(exc,TelegramBadRequest) or not (wallet_emoji or manual_emoji): raise
-        await send_prompt(m,db,'order_checkout',values,reply_markup=payment_keyboard(wallet_label,manual_label))
+        if not isinstance(exc,TelegramBadRequest) or not any(button.icon_custom_emoji_id for row in markup.inline_keyboard for button in row): raise
+        await send_prompt(m,db,'order_checkout',values,reply_markup=payment_keyboard(markup.inline_keyboard[0][0].text,markup.inline_keyboard[1][0].text))
 
 async def submit_order(message,user_id,state,db,config,data,method,details,receipt=None):
     if data.get('target_wallet_address'):
         details=f"آدرس مقصد TON: {data['target_wallet_address']} | {details}"
+    if data.get('target_username'):
+        details=f"یوزرنیم گیرنده: {data['target_username']} | {details}"
+    if data.get('gift_stars'):
+        details=f"قیمت گیفت: {data['gift_stars']} Stars | {details}"
     user=await db.fetchone('SELECT full_name,username,phone,kyc_level,balance,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
     if method=='wallet':
         oid=await db.create_wallet_purchase(user_id,data['item'],data['quantity'],data['unit'],data['total'],details)
@@ -133,11 +170,12 @@ async def submit_order(message,user_id,state,db,config,data,method,details,recei
         await message.answer(f'✅ سفارش #{oid} ثبت شد و در صف بررسی و آماده‌سازی قرار گرفت. پس از شروع رسیدگی، نتیجه به شما اطلاع داده می‌شود.')
     await state.clear()
     names={'STARS':'تلگرام استارز','PREMIUM_3M':'تلگرام پرمیوم ۳ماهه','PREMIUM_6M':'تلگرام پرمیوم ۶ماهه','PREMIUM_12M':'تلگرام پرمیوم ۱۲ماهه','TON':'TON','TRX':'TRX'}
+    names.update({item:gift['name'] for item,gift in GIFT_BY_ITEM.items()})
     buyer=user['full_name'] if user else str(user_id)
     handle='@'+user['username'] if user and user['username'] else 'ندارد'
     caption=(f'🧾 سفارش جدید #{oid}\n\n👤 نام: {buyer}\n🆔 شناسه عددی کاربر: {user_id}\n'
              f'🔗 یوزرنیم پروفایل: {handle}\n🎯 آیدی عددی گیرنده: {data.get("target_user_id") or "—"}\n🎯 یوزرنیم سفارش: {data.get("target_username") or "—"}\n🔐 آدرس کیف پول مقصد TON: {data.get("target_wallet_address") or "—"}\n'
-             f'📦 محصول: {names.get(data["item"],data["item"])}\n🔢 تعداد: {data["quantity"]:g}\n'
+             f'📦 محصول: {names.get(data["item"],data["item"])}\n🔢 تعداد: {data["quantity"]:g}\n⭐ قیمت گیفت: {str(data.get("gift_stars", "—"))} Stars\n'
              f'💰 مبلغ: {data["total"]:,.0f} ریال\n💳 پرداخت: {"کیف پول" if method=="wallet" else "دستی / رسید پیوست"}\n'
              f'🛡 احراز: سطح {user["kyc_level"] if user else 0}\n📱 تلفن تأییدشده: {user["phone"] if user and user["phone"] else "ندارد"}\n'
              f'💳 دارنده کارت احراز: {user["bank_cardholder_name"] if user and user["bank_cardholder_name"] else "ثبت نشده"} | ۴ رقم آخر: {user["bank_card_last4"] if user and user["bank_card_last4"] else "ندارد"}\n'
