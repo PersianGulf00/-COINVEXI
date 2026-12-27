@@ -44,6 +44,13 @@ async def panel_actions(c,db,config,state):
         elif symbol in ('STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M'): base=f"\nمبنای قیمت Fragment: {p['base_ton']:,.6g} TON برای هر واحد"
         else: base=f"\nمبنای نرخ: بازار ریالی نوبیتکس | معادل تقریبی ${p['base_usd']:,.6g}"
         await c.message.answer(f"{symbol}\nقیمت جاری: {p['price']:,.0f} ریال{base}\nOverride: {override}\nآخرین بروزرسانی: {p['updated_at']}\nسود: {p['markup']}٪ | کارمزد: {p['fee']}٪",reply_markup=product_actions(symbol,p))
+    elif action=='setdesc':
+        symbol=parts[2]
+        if symbol not in ('TON','TRX','STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M'):
+            return await c.answer('برای این مورد توضیح محصول تعریف نشده است.',show_alert=True)
+        await state.set_state(Flow.admin_product_description)
+        await state.update_data(description_symbol=symbol)
+        await c.message.answer(f'توضیحات {symbol} را در پیام بعدی بفرست. هرجا قیمت باید نمایش داده شود، عیناً {{{{price}}}} بنویس. برای Custom Emoji متحرک، آن را داخل همین پیام از بخش ایموجی‌های تلگرام انتخاب کن؛ ایموجی معمولی متحرک نمی‌شود. /cancel برای لغو.',reply_markup=input_cancel())
     elif action in ('setoverride','setmarkup','setfee'):
         symbol=parts[2]; await state.set_state(Flow.admin_input); await state.update_data(panel_action=action,symbol=symbol)
         prompt={'setoverride':'قیمت جدید به ریال را بفرست (۰ برای پاک‌کردن قیمت دستی).','setmarkup':'درصد سود را بفرست (عدد ۰ تا ۵۰۰).','setfee':'درصد کارمزد را بفرست (عدد ۰ تا ۵۰۰).'}[action]

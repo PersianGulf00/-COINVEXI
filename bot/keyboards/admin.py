@@ -30,6 +30,7 @@ def product_actions(symbol,p):
         [B(text="✏️ قیمت دستی (ریال)",callback_data=f"ap:setoverride:{symbol}"),B(text="🌐 نرخ خودکار",callback_data=f"ap:clearoverride:{symbol}")],
         [B(text=f"📈 سود: {p['markup']}٪",callback_data=f"ap:setmarkup:{symbol}"),B(text=f"📉 کارمزد خرید: {p['fee']}٪",callback_data=f"ap:setfee:{symbol}")],
         [B(text=f"🛒 خرید {'روشن' if p['buy_enabled'] else 'خاموش'}",callback_data=f"ap:togglebuy:{symbol}"),B(text=f"💱 فروش {'روشن' if p['sell_enabled'] else 'خاموش'}",callback_data=f"ap:togglesell:{symbol}")],
+        [B(text="📝 ویرایش توضیحات محصول",callback_data=f"ap:setdesc:{symbol}")],
         [B(text="⬅️ فهرست محصولات",callback_data="ap:products")],
     ])
 def menu_editor(items):
