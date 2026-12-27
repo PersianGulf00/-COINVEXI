@@ -38,6 +38,9 @@ async def choose(c,state,db):
         await state.set_state(Flow.order_username)
         await send_prompt(c.message,db,'order_quantity')
         await c.message.answer(f'یوزرنیم خودت را بفرست: @{profile}. باید با پروفایل تلگرامت مطابقت داشته باشد.')
+    elif item=='TON':
+        await state.set_state(Flow.order_ton_address)
+        await c.message.answer('آدرس عمومی کیف پول TON که می‌خواهی تون به آن ارسال شود را بفرست. شبکه TON و آدرس را با دقت بررسی کن؛ انتقال نهایی دستی و پس از تأیید سفارش انجام می‌شود.')
     else:
         await state.set_state(Flow.quantity)
         await send_prompt(c.message,db,'order_quantity')
@@ -75,6 +78,15 @@ async def order_username(m,state):
     await state.update_data(target_username='@'+entered); await state.set_state(Flow.quantity)
     await m.answer('یوزرنیم ثبت شد. مقدار موردنظر را به‌صورت عددی بفرست.')
 
+@router.message(Flow.order_ton_address,lambda m:not (m.text or '').startswith('/'))
+async def order_ton_address(m,state,db):
+    address=(m.text or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9:_-]{30,100}',address):
+        return await m.answer('آدرس عمومی TON معتبر به نظر نمی‌رسد؛ آدرس کامل کیف پول را بدون فاصله بفرست.')
+    await state.update_data(target_wallet_address=address)
+    await state.set_state(Flow.quantity)
+    await send_prompt(m,db,'order_quantity')
+
 @router.message(Flow.quantity,lambda m:not (m.text or '').startswith('/'))
 async def quantity(m,state,db):
     try: q=float((m.text or '').replace(',',''))
@@ -85,7 +97,8 @@ async def quantity(m,state,db):
     if not 0<q<=1000000: return await m.answer('مقدار باید مثبت و حداکثر ۱٬۰۰۰٬۰۰۰ باشد.')
     total=round_to_thousand(q*data['unit'])
     await state.update_data(quantity=q,total=total); await state.set_state(Flow.details)
-    target=f"\nیوزرنیم سفارش: {data['target_username']}" if data.get('target_username') else ''
+    target=(f"\nیوزرنیم سفارش: {data['target_username']}" if data.get('target_username') else '')
+    if data.get('target_wallet_address'): target+=f"\nآدرس کیف پول مقصد: {data['target_wallet_address']}"
     wallet=await db.fetchone("SELECT value FROM settings WHERE key='order_wallet_button'")
     manual=await db.fetchone("SELECT value FROM settings WHERE key='order_manual_button'")
     wallet_emoji=await db.fetchone("SELECT value FROM settings WHERE key='order_wallet_button_emoji'")
@@ -101,6 +114,8 @@ async def quantity(m,state,db):
         await send_prompt(m,db,'order_checkout',values,reply_markup=payment_keyboard(wallet_label,manual_label))
 
 async def submit_order(message,user_id,state,db,config,data,method,details,receipt=None):
+    if data.get('target_wallet_address'):
+        details=f"آدرس مقصد TON: {data['target_wallet_address']} | {details}"
     user=await db.fetchone('SELECT full_name,username,phone,kyc_level,balance,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
     if method=='wallet':
         oid=await db.create_wallet_purchase(user_id,data['item'],data['quantity'],data['unit'],data['total'],details)
@@ -121,7 +136,7 @@ async def submit_order(message,user_id,state,db,config,data,method,details,recei
     buyer=user['full_name'] if user else str(user_id)
     handle='@'+user['username'] if user and user['username'] else 'ندارد'
     caption=(f'🧾 سفارش جدید #{oid}\n\n👤 نام: {buyer}\n🆔 شناسه عددی کاربر: {user_id}\n'
-             f'🔗 یوزرنیم پروفایل: {handle}\n🎯 آیدی عددی گیرنده: {data.get("target_user_id") or "—"}\n🎯 یوزرنیم سفارش: {data.get("target_username") or "—"}\n'
+             f'🔗 یوزرنیم پروفایل: {handle}\n🎯 آیدی عددی گیرنده: {data.get("target_user_id") or "—"}\n🎯 یوزرنیم سفارش: {data.get("target_username") or "—"}\n🔐 آدرس کیف پول مقصد TON: {data.get("target_wallet_address") or "—"}\n'
              f'📦 محصول: {names.get(data["item"],data["item"])}\n🔢 تعداد: {data["quantity"]:g}\n'
              f'💰 مبلغ: {data["total"]:,.0f} ریال\n💳 پرداخت: {"کیف پول" if method=="wallet" else "دستی / رسید پیوست"}\n'
              f'🛡 احراز: سطح {user["kyc_level"] if user else 0}\n📱 تلفن تأییدشده: {user["phone"] if user and user["phone"] else "ندارد"}\n'
