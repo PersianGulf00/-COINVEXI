@@ -159,7 +159,7 @@ async def panel_actions(c,db,config,state):
         button=parts[2]
         if button not in ('wallet','manual'): return await c.answer('دکمه نامعتبر است.',show_alert=True)
         await state.set_state(Flow.admin_input); await state.update_data(panel_action='order_button_label',setting_key=f'order_{button}_button')
-        await c.message.answer('عنوان جدید دکمه را بفرست (حداکثر ۶۴ نویسه؛ ایموجی معمولی قابل استفاده است).')
+        await c.message.answer('عنوان دکمه را بفرست؛ برای ایموجی Premium، خود Custom Emoji واقعی را همراه متن در همان پیام انتخاب کن. شناسه‌ی ایموجی به‌صورت آیکن دکمه ذخیره می‌شود. حداکثر ۶۴ نویسه؛ بدون ایموجی ویژه، آیکن قبلی پاک می‌شود.')
     elif action=='ordertext':
         key=parts[2]
         allowed={'order_warning','order_quantity','order_checkout','premium_recipient','premium_payment','order_payment'}
@@ -341,11 +341,14 @@ async def admin_input(m,state,db,config):
     elif action=='order_button_label':
         key=data.get('setting_key')
         if key not in ('order_wallet_button','order_manual_button'): return await m.answer('دکمه نامعتبر است.')
-        if len(text)>64: return await m.answer('عنوان دکمه حداکثر ۶۴ نویسه باشد.')
-        if not text: return await m.answer('عنوان دکمه نمی‌تواند خالی باشد.')
-        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,text))
-        await db.execute('DELETE FROM settings WHERE key=?',(f'{key}_entities',))
-        await state.clear(); await m.answer('عنوان دکمه ذخیره شد؛ از این پس در مرحله انتخاب روش پرداخت نمایش داده می‌شود.',reply_markup=settings())
+        label,custom_id=strip_custom_emoji_fallback(raw_text,m.entities)
+        if len(label)>64: return await m.answer('عنوان دکمه حداکثر ۶۴ نویسه باشد.')
+        if not label: return await m.answer('متن عنوان را هم کنار Custom Emoji بنویس؛ فقط ایموجی برای عنوان دکمه کافی نیست.')
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,label))
+        emoji_key=f'{key}_emoji'
+        if custom_id: await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(emoji_key,custom_id))
+        else: await db.execute('DELETE FROM settings WHERE key=?',(emoji_key,))
+        await state.clear(); await m.answer('عنوان ذخیره شد'+(' و Custom Emoji Premium برای آیکن ثبت شد.' if custom_id else ' و آیکن ویژه پاک شد.'),reply_markup=settings())
     elif action=='ordertext':
         key=data.get('setting_key')
         allowed={'order_warning','order_quantity','order_checkout','premium_recipient','premium_payment','order_payment'}
