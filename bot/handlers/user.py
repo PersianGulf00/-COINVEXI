@@ -10,6 +10,7 @@ from bot.handlers.kyc import show_onboarding,kyc2_button
 from bot.services.product_catalog import product_details,send_product_text
 from bot.services.pricing import round_to_thousand
 from bot.services.emoji import send_text
+from bot.database.db import now
 router=Router()
 
 @router.message(CommandStart())
@@ -76,7 +77,55 @@ async def account(m,db):
 
 @router.message(MenuButton('mediator'))
 async def mediator(m):
-    await m.answer('درخواست واسطه به‌صورت خودکار اجرا نمی‌شود؛ جزئیات را در تیکت برای پشتیبانی بفرستید.',reply_markup=ticket())
+    kb=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text='خریدارم',callback_data='mediator:buyer'),InlineKeyboardButton(text='فروشنده هستم',callback_data='mediator:seller')]
+    ])
+    await m.answer('برای ثبت درخواست واسطه، نقش خودت را انتخاب کن:',reply_markup=kb)
+
+@router.callback_query(F.data.in_({'mediator:buyer','mediator:seller'}))
+async def mediator_role(c,state):
+    role=c.data.split(':',1)[1]
+    await state.update_data(mediator_role=role)
+    await state.set_state(Flow.mediator_counterparty)
+    other='فروشنده' if role=='buyer' else 'خریدار'
+    await c.message.answer(f'آیدی عددی تلگرام {other} را بفرست:')
+    await c.answer()
+
+@router.message(Flow.mediator_counterparty,lambda m:not (m.text or '').startswith('/'))
+async def mediator_counterparty(m,state):
+    raw=(m.text or '').strip()
+    if not raw.isdecimal() or int(raw)<=0: return await m.answer('آیدی باید یک عدد صحیح مثبت باشد؛ آیدی عددی طرف مقابل را بفرست.')
+    if int(raw)==m.from_user.id: return await m.answer('آیدی خودت را وارد کردی؛ آیدی عددی طرف مقابل را بفرست.')
+    await state.update_data(mediator_counterparty=int(raw))
+    await state.set_state(Flow.mediator_details)
+    await m.answer('حالا توضیحات معامله و کمکی که از واسطه می‌خواهی را کامل بنویس. لطفاً مبلغ/ارز، شرایط تحویل و هر توافق مهم را ذکر کن؛ اطلاعات حساس یا رمز عبور نفرست.')
+
+@router.message(Flow.mediator_details,lambda m:not (m.text or '').startswith('/'))
+async def mediator_details(m,state,db,config):
+    details=(m.text or '').strip()
+    if not details: return await m.answer('توضیحات معامله را به‌صورت متن بفرست.')
+    if len(details)>3500: return await m.answer('توضیحات حداکثر ۳۵۰۰ نویسه باشد.')
+    data=await state.get_data(); role=data.get('mediator_role'); other_id=int(data['mediator_counterparty'])
+    if role not in ('buyer','seller'): await state.clear(); return await m.answer('اطلاعات نقش ناقص است؛ از منوی درخواست واسطه دوباره شروع کن.')
+    buyer_id=m.from_user.id if role=='buyer' else other_id
+    seller_id=other_id if role=='buyer' else m.from_user.id
+    cur=await db.execute('INSERT INTO tickets(user_id,created_at,updated_at) VALUES(?,?,?)',(m.from_user.id,now(),now()))
+    ticket_id=cur.lastrowid
+    role_fa='خریدار' if role=='buyer' else 'فروشنده'
+    body=(f'درخواست واسطه | نقش درخواست‌دهنده: {role_fa}\n'
+          f'آیدی خریدار: {buyer_id}\nآیدی فروشنده: {seller_id}\n'
+          f'توضیحات معامله:\n{details}')
+    await db.execute('INSERT INTO ticket_messages(ticket_id,sender_id,body,created_at) VALUES(?,?,?,?)',(ticket_id,m.from_user.id,body,now()))
+    await state.clear()
+    await m.answer(f'درخواست واسطه #{ticket_id} برای بررسی دستی ارسال شد. تا تأیید مدیریت هیچ معامله‌ای انجام نمی‌شود.')
+    summary=(f'🤝 درخواست واسطه #{ticket_id}\n'
+             f'نقش درخواست‌دهنده: {role_fa}\n'
+             f'🛍 آیدی خریدار: {buyer_id}\n🏷 آیدی فروشنده: {seller_id}\n'
+             f'👤 درخواست‌دهنده: {m.from_user.full_name} (ID: {m.from_user.id})\n'
+             f'📝 توضیحات:\n{details}')
+    for admin_id in config.admin_ids:
+        try: await m.bot.send_message(admin_id,summary)
+        except Exception: logging.getLogger(__name__).exception('ارسال درخواست واسطه برای ادمین ناموفق بود')
 
 @router.message(MenuButton('sell_ton'))
 async def sell_ton(m):
