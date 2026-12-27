@@ -43,8 +43,9 @@ async def show_home(m,db,config,user_id):
     await m.answer(text,reply_markup=admin_home(permissions={'all'} if superadmin else permissions,superadmin=superadmin))
 @router.callback_query(F.data.startswith('ap:'))
 async def panel_actions(c,db,config,state):
+    from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
     parts=c.data.split(':'); action=parts[1]
-    permission=('home' if action in ('home','cancel') else 'tickets' if action in ('tickets','ticket') else 'kyc' if action in ('kyc','kycitem') else 'users' if action in ('stats','users','userdelta','userblock') else 'wallet' if action in ('cards','orders') else 'catalog' if action in ('prices','products','item','setdesc','setoverride','setmarkup','setfee','clearoverride','togglebuy','togglesell','stargifts','giftadd','giftremove','giftprice') else 'settings' if action in ('settings','menu','menubtn','menutoggle','menulabel','menucolor','colorset','layoutpick','layoutset','edit','emoji_help','ordertexts','ordertext','orderbutton') else 'broadcast' if action=='broadcast' else 'all')
+    permission=('home' if action in ('home','cancel') else 'tickets' if action in ('tickets','ticket') else 'kyc' if action in ('kyc','kycitem') else 'users' if action in ('stats','users','userdelta','userblock') else 'wallet' if action in ('cards','orders') else 'catalog' if action in ('prices','products','item','setdesc','setoverride','setmarkup','setfee','clearoverride','togglebuy','togglesell','stargifts','giftadd','giftremove','giftprice','giftname') else 'settings' if action in ('settings','menu','menubtn','menutoggle','menulabel','menucolor','colorset','layoutpick','layoutset','edit','emoji_help','ordertexts','ordertext','orderbutton') else 'broadcast' if action=='broadcast' else 'all')
     permitted=await is_admin(c.from_user.id,config,db,permission)
     if not permitted: return await c.answer('دسترسی ندارید',show_alert=True)
     if action.startswith('staff') and c.from_user.id not in config.admin_ids:
@@ -103,20 +104,20 @@ async def panel_actions(c,db,config,state):
             await c.message.answer(f"#{r['id']} | {r['kind']} | {r['item']} | کاربر {r['user_id']}\nمبلغ: {amount}{detail}",reply_markup=admin_order(r['id']))
     elif action=='stargifts':
         gifts=await load_star_gifts(db)
-        rows=[[InlineKeyboardButton(text=f"✏️ {g['name']} | {g['stars']} ⭐",callback_data=f"ap:giftprice:{g['key']}") ,InlineKeyboardButton(text='🗑',callback_data=f"ap:giftremove:{g['key']}")] for g in gifts]
+        rows=[[InlineKeyboardButton(text=f"✏️ {g['name'][:45]}",callback_data=f"ap:giftname:{g['key']}"),InlineKeyboardButton(text=f"💰 {g['stars']}⭐",callback_data=f"ap:giftprice:{g['key']}"),InlineKeyboardButton(text='🗑',callback_data=f"ap:giftremove:{g['key']}")] for g in gifts]
         rows.append([InlineKeyboardButton(text='➕ افزودن گیفت جدید',callback_data='ap:giftadd')])
         rows.append([InlineKeyboardButton(text='⬅️ منوی اصلی',callback_data='ap:home')])
-        await c.message.answer('🎁 مدیریت گیفت‌های استارزی\\nبرای تغییر قیمت روی نام گیفت بزن. برای افزودن: نام گیفت | تعداد Stars',reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        await c.message.answer('🎁 مدیریت گیفت‌های استارزی\nبرای تغییر نام/قیمت روی دکمه‌های هر گیفت بزن. برای افزودن: نام گیفت | تعداد Stars',reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     elif action=='giftadd':
         await state.set_state(Flow.admin_input); await state.update_data(panel_action='star_gift_add')
-        await c.message.answer('نام گیفت و قیمت آن را این‌طور بفرست:\nنام گیفت | تعداد Stars\\nمثال: 🦄 تک‌شاخ | 75',reply_markup=input_cancel())
+        await c.message.answer('نام گیفت و قیمت آن را این‌طور بفرست:\nنام گیفت | تعداد Stars\nمثال: 🦄 تک‌شاخ | 75',reply_markup=input_cancel())
     elif action=='giftremove':
         key=parts[2] if len(parts)>2 else ''
         gifts=await load_star_gifts(db); updated=[g for g in gifts if g['key']!=key]
         if len(updated)==len(gifts): return await c.answer('گیفت پیدا نشد.',show_alert=True)
         await save_star_gifts(db,updated); await c.answer('گیفت حذف شد.')
         gifts=await load_star_gifts(db)
-        rows=[[InlineKeyboardButton(text=f"✏️ {g['name']} | {g['stars']} ⭐",callback_data=f"ap:giftprice:{g['key']}") ,InlineKeyboardButton(text='🗑',callback_data=f"ap:giftremove:{g['key']}")] for g in gifts]
+        rows=[[InlineKeyboardButton(text=f"✏️ {g['name'][:45]}",callback_data=f"ap:giftname:{g['key']}"),InlineKeyboardButton(text=f"💰 {g['stars']}⭐",callback_data=f"ap:giftprice:{g['key']}"),InlineKeyboardButton(text='🗑',callback_data=f"ap:giftremove:{g['key']}")] for g in gifts]
         rows.append([InlineKeyboardButton(text='➕ افزودن گیفت جدید',callback_data='ap:giftadd')]); rows.append([InlineKeyboardButton(text='⬅️ منوی اصلی',callback_data='ap:home')])
         await c.message.edit_text('🎁 مدیریت گیفت‌های استارزی',reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     elif action=='giftprice':
@@ -125,6 +126,12 @@ async def panel_actions(c,db,config,state):
         gift=next((g for g in await load_star_gifts(db) if g['key']==key),None)
         if not gift: return await c.answer('گیفت پیدا نشد.',show_alert=True)
         await c.message.answer(f"قیمت جدید به Stars برای {gift['name']} را بفرست:",reply_markup=input_cancel())
+    elif action=='giftname':
+        key=parts[2] if len(parts)>2 else ''
+        gift=next((g for g in await load_star_gifts(db) if g['key']==key),None)
+        if not gift: return await c.answer('گیفت پیدا نشد.',show_alert=True)
+        await state.set_state(Flow.admin_input); await state.update_data(panel_action='star_gift_name',gift_key=key)
+        await c.message.answer(f"نام جدید برای «{gift['name']}» را بفرست (حداکثر ۶۴ نویسه):",reply_markup=input_cancel())
     elif action=='prices' or action=='products':
         rows=await db.fetchall("SELECT * FROM prices ORDER BY CASE WHEN symbol='USD_IRR' THEN 0 ELSE 1 END,symbol")
         await c.message.answer('قیمت‌ها بر حسب ریال. TON/TRX و USDT از API عمومی تبدیل؛ Stars و Premium از Fragment × نرخ TON:',reply_markup=product_list(rows))
@@ -340,8 +347,9 @@ async def save_product_description(m,state,db,config):
 
 @router.message(Flow.admin_input, lambda m: not (m.text or "").startswith("/"))
 async def admin_input(m,state,db,config):
+    from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
     data=await state.get_data(); action=data.get('panel_action')
-    permission='catalog' if action in ('setoverride','setmarkup','setfee','star_gift_add','star_gift_price') else 'settings' if action in ('menulabel','setting','inline_button_emoji','ordertext','order_button_label') else 'users' if action in ('user_delta','user_delta_reason') else 'broadcast' if action=='broadcast' else 'all'
+    permission='catalog' if action in ('setoverride','setmarkup','setfee','star_gift_add','star_gift_price','star_gift_name') else 'settings' if action in ('menulabel','setting','inline_button_emoji','ordertext','order_button_label') else 'users' if action in ('user_delta','user_delta_reason') else 'broadcast' if action=='broadcast' else 'all'
     if action=='staff_add_id':
         if m.from_user.id not in config.admin_ids: return
     elif not await is_admin(m.from_user.id,config,db,permission): return
@@ -366,6 +374,14 @@ async def admin_input(m,state,db,config):
         gift['stars']=price; await save_star_gifts(db,gifts); await state.clear()
         kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='🎁 باز کردن مدیریت گیفت‌ها',callback_data='ap:stargifts')]])
         return await m.answer(f'قیمت «{gift["name"]}» به {price} Stars تغییر کرد.',reply_markup=kb)
+    if action=='star_gift_name':
+        name=text.strip()
+        if not name or len(name)>64: return await m.answer('نام گیفت باید بین ۱ تا ۶۴ نویسه باشد.')
+        gifts=await load_star_gifts(db); key=data.get('gift_key'); gift=next((g for g in gifts if g['key']==key),None)
+        if not gift: await state.clear(); return await m.answer('گیفت پیدا نشد؛ فهرست را دوباره باز کن.')
+        gift['name']=name; await save_star_gifts(db,gifts); await state.clear()
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='🎁 باز کردن مدیریت گیفت‌ها',callback_data='ap:stargifts')]])
+        return await m.answer(f'نام گیفت به «{name}» تغییر کرد.',reply_markup=kb)
     if action=='staff_add_id':
         if not text.isdecimal() or int(text)<=0: return await m.answer('آیدی باید عدد صحیح مثبت باشد.')
         uid=int(text)
