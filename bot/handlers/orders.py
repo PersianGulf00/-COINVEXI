@@ -15,8 +15,8 @@ def is_premium_item(item): return item.startswith('PREMIUM_')
 def recipient_keyboard():
     return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='👤 برای خودم',style='success')],[KeyboardButton(text='🆔 وارد کردن آیدی دیگر',style='primary')]],resize_keyboard=True,one_time_keyboard=True)
 
-def payment_keyboard():
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='💳 پرداخت از کیف پول',callback_data='orderpay:wallet')],[InlineKeyboardButton(text='🏦 پرداخت دستی / ارسال رسید',callback_data='orderpay:manual')]])
+def payment_keyboard(wallet_label='💳 پرداخت از کیف پول',manual_label='🏦 پرداخت دستی / ارسال رسید'):
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=wallet_label,callback_data='orderpay:wallet')],[InlineKeyboardButton(text=manual_label,callback_data='orderpay:manual')]])
 
 @router.callback_query(F.data=='premium')
 async def premium_cb(c):
@@ -86,7 +86,9 @@ async def quantity(m,state,db):
     total=round_to_thousand(q*data['unit'])
     await state.update_data(quantity=q,total=total); await state.set_state(Flow.details)
     target=f"\nیوزرنیم سفارش: {data['target_username']}" if data.get('target_username') else ''
-    await send_prompt(m,db,'order_checkout',{'item':data['item'],'target':target,'total':f'{total:,.0f}'},reply_markup=payment_keyboard())
+    wallet=await db.fetchone("SELECT value FROM settings WHERE key='order_wallet_button'")
+    manual=await db.fetchone("SELECT value FROM settings WHERE key='order_manual_button'")
+    await send_prompt(m,db,'order_checkout',{'item':data['item'],'target':target,'total':f'{total:,.0f}'},reply_markup=payment_keyboard(wallet['value'] if wallet and wallet['value'] else '💳 پرداخت از کیف پول',manual['value'] if manual and manual['value'] else '🏦 پرداخت دستی / ارسال رسید'))
 
 async def submit_order(message,user_id,state,db,config,data,method,details,receipt=None):
     user=await db.fetchone('SELECT full_name,username,phone,kyc_level,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))

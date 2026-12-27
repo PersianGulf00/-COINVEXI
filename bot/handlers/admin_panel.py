@@ -40,7 +40,7 @@ async def show_home(m,db,config,user_id):
 @router.callback_query(F.data.startswith('ap:'))
 async def panel_actions(c,db,config,state):
     parts=c.data.split(':'); action=parts[1]
-    permission=('home' if action in ('home','cancel') else 'tickets' if action in ('tickets','ticket') else 'kyc' if action=='kyc' else 'users' if action in ('stats','users','userdelta','userblock') else 'wallet' if action in ('cards','orders') else 'catalog' if action in ('prices','products','item','setdesc','setoverride','setmarkup','setfee','clearoverride','togglebuy','togglesell') else 'settings' if action in ('settings','menu','menubtn','menutoggle','menulabel','menucolor','colorset','layoutpick','layoutset','edit','emoji_help','ordertexts','ordertext') else 'broadcast' if action=='broadcast' else 'all')
+    permission=('home' if action in ('home','cancel') else 'tickets' if action in ('tickets','ticket') else 'kyc' if action=='kyc' else 'users' if action in ('stats','users','userdelta','userblock') else 'wallet' if action in ('cards','orders') else 'catalog' if action in ('prices','products','item','setdesc','setoverride','setmarkup','setfee','clearoverride','togglebuy','togglesell') else 'settings' if action in ('settings','menu','menubtn','menutoggle','menulabel','menucolor','colorset','layoutpick','layoutset','edit','emoji_help','ordertexts','ordertext','orderbutton') else 'broadcast' if action=='broadcast' else 'all')
     permitted=await is_admin(c.from_user.id,config,db,permission)
     if not permitted: return await c.answer('دسترسی ندارید',show_alert=True)
     if action.startswith('staff') and c.from_user.id not in config.admin_ids:
@@ -152,8 +152,14 @@ async def panel_actions(c,db,config,state):
     elif action=='ordertexts':
         from aiogram.types import InlineKeyboardMarkup,InlineKeyboardButton
         choices=[('order_warning','⚠️ هشدار/قوانین خرید'),('order_quantity','🔢 درخواست مقدار سفارش'),('order_checkout','💳 خلاصه و انتخاب پرداخت'),('premium_recipient','👤 انتخاب گیرنده پرمیوم'),('premium_payment','💰 پیام پرداخت پرمیوم'),('order_payment','🏦 پیام پرداخت دستی')]
-        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=label,callback_data=f'ap:ordertext:{key}')] for key,label in choices]+[[InlineKeyboardButton(text='بازگشت',callback_data='ap:settings')]])
+        choices.extend([('button:wallet','🔘 عنوان دکمه پرداخت کیف پول'),('button:manual','🔘 عنوان دکمه پرداخت دستی')])
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=label,callback_data=(f'ap:orderbutton:{key.split(":")[1]}' if key.startswith('button:') else f'ap:ordertext:{key}'))] for key,label in choices]+[[InlineKeyboardButton(text='بازگشت',callback_data='ap:settings')]])
         await c.message.answer('متن‌های پیش‌فرض را برای کاربر دلخواه کن. می‌توانی Custom Emoji واقعی تلگرام را در متن ارسالی قرار بدهی.',reply_markup=kb)
+    elif action=='orderbutton':
+        button=parts[2]
+        if button not in ('wallet','manual'): return await c.answer('دکمه نامعتبر است.',show_alert=True)
+        await state.set_state(Flow.admin_input); await state.update_data(panel_action='order_button_label',setting_key=f'order_{button}_button')
+        await c.message.answer('عنوان جدید دکمه را بفرست (حداکثر ۶۴ نویسه؛ ایموجی معمولی قابل استفاده است).')
     elif action=='ordertext':
         key=parts[2]
         allowed={'order_warning','order_quantity','order_checkout','premium_recipient','premium_payment','order_payment'}
@@ -281,7 +287,7 @@ async def save_product_description(m,state,db,config):
 @router.message(Flow.admin_input, lambda m: not (m.text or "").startswith("/"))
 async def admin_input(m,state,db,config):
     data=await state.get_data(); action=data.get('panel_action')
-    permission='catalog' if action in ('setoverride','setmarkup','setfee') else 'settings' if action in ('menulabel','setting','inline_button_emoji','ordertext') else 'users' if action in ('user_delta','user_delta_reason') else 'broadcast' if action=='broadcast' else 'all'
+    permission='catalog' if action in ('setoverride','setmarkup','setfee') else 'settings' if action in ('menulabel','setting','inline_button_emoji','ordertext','order_button_label') else 'users' if action in ('user_delta','user_delta_reason') else 'broadcast' if action=='broadcast' else 'all'
     if action=='staff_add_id':
         if m.from_user.id not in config.admin_ids: return
     elif not await is_admin(m.from_user.id,config,db,permission): return
@@ -332,6 +338,14 @@ async def admin_input(m,state,db,config):
         if not custom_id: return await m.answer('پیامت Custom Emoji entity نداشت؛ خود ایموجی متحرک تلگرام را داخل همان پیام انتخاب و بفرست.')
         await db.execute("INSERT INTO settings(key,value) VALUES('inline_button_emoji_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(custom_id,))
         await state.clear(); await m.answer('Custom Emoji برای آیکن تمام دکمه‌های داخل پیام ثبت شد. از پنل وب می‌توانی آیکن سراسری را پاک کنی.')
+    elif action=='order_button_label':
+        key=data.get('setting_key')
+        if key not in ('order_wallet_button','order_manual_button'): return await m.answer('دکمه نامعتبر است.')
+        if len(text)>64: return await m.answer('عنوان دکمه حداکثر ۶۴ نویسه باشد.')
+        if not text: return await m.answer('عنوان دکمه نمی‌تواند خالی باشد.')
+        await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,text))
+        await db.execute('DELETE FROM settings WHERE key=?',(f'{key}_entities',))
+        await state.clear(); await m.answer('عنوان دکمه ذخیره شد؛ از این پس در مرحله انتخاب روش پرداخت نمایش داده می‌شود.',reply_markup=settings())
     elif action=='ordertext':
         key=data.get('setting_key')
         allowed={'order_warning','order_quantity','order_checkout','premium_recipient','premium_payment','order_payment'}
