@@ -12,14 +12,15 @@ SOURCE_REF="${SOURCE_REF:-arena/d4eb2d74-coinvexi}"
 if [[ "${EUID}" -ne 0 ]]; then echo "این نصب‌کننده را با sudo اجرا کنید." >&2; exit 1; fi
 
 # Supports direct bootstrap via curl | sudo bash: fetch this branch automatically.
+SOURCE_DIR="$PWD"
 if [[ "${1:-}" == "--update" || ! -f "bot/main.py" || ! -f requirements.txt ]]; then
   if ! command -v git >/dev/null; then apt-get update; apt-get install -y git; fi
   TMP_SOURCE="$(mktemp -d)"
   trap 'rm -rf "$TMP_SOURCE"' EXIT
   git clone --depth 1 --branch "$SOURCE_REF" "$SOURCE_REPO" "$TMP_SOURCE/project"
-  cd "$TMP_SOURCE/project"
+  SOURCE_DIR="$TMP_SOURCE/project"
 fi
-if [[ ! -f "bot/main.py" || ! -f requirements.txt ]]; then echo "دانلود پروژه کامل نشد؛ پوشه پروژه معتبر نیست." >&2; exit 1; fi
+if [[ ! -f "$SOURCE_DIR/bot/main.py" || ! -f "$SOURCE_DIR/requirements.txt" ]]; then echo "دانلود پروژه کامل نشد؛ پوشه پروژه معتبر نیست." >&2; exit 1; fi
 
 # Non-interactive code-only upgrade. The existing .env and database are never replaced.
 if [[ "${1:-}" == "--update" ]]; then
@@ -27,7 +28,7 @@ if [[ "${1:-}" == "--update" ]]; then
   [[ -d "$INSTALL_DIR/.venv" ]] || { echo "محیط مجازی نصب قبلی پیدا نشد: $INSTALL_DIR/.venv" >&2; exit 1; }
   id "$SERVICE_USER" >/dev/null 2>&1 || { echo "کاربر سرویس پیدا نشد: $SERVICE_USER" >&2; exit 1; }
   install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTALL_DIR" "$INSTALL_DIR/data"
-  tar --exclude='./.git' --exclude='./.env' --exclude='./.venv' --exclude='./venv' --exclude='./data' --exclude='./__pycache__' -cf - . | tar -xf - -C "$INSTALL_DIR"
+  tar -C "$SOURCE_DIR" --exclude='./.git' --exclude='./.env' --exclude='./.venv' --exclude='./venv' --exclude='./data' --exclude='*/__pycache__' --exclude='./__pycache__' -cf - . | tar -xf - -C "$INSTALL_DIR"
   chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR"
   "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
   systemctl restart "${APP_NAME}.service"
@@ -86,7 +87,7 @@ if ! id "$SERVICE_USER" >/dev/null 2>&1; then useradd --system --home-dir "$INST
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTALL_DIR" "$INSTALL_DIR/data"
 
 # Install code from this checkout, excluding local secrets and virtual environments.
-tar --exclude='./.git' --exclude='./.env' --exclude='./.venv' --exclude='./venv' --exclude='./data' --exclude='./__pycache__' -cf - . | tar -xf - -C "$INSTALL_DIR"
+tar -C "$SOURCE_DIR" --exclude='./.git' --exclude='./.env' --exclude='./.venv' --exclude='./venv' --exclude='./data' --exclude='*/__pycache__' --exclude='./__pycache__' -cf - . | tar -xf - -C "$INSTALL_DIR"
 chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR"
 "$PYTHON_BIN" -m venv "$INSTALL_DIR/.venv"
 "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip
