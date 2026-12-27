@@ -2,11 +2,12 @@ from aiogram.types import ReplyKeyboardMarkup,KeyboardButton,InlineKeyboardMarku
 from bot.filters.menu import DEFAULTS,DEFAULT_COLORS
 from bot.services.menu_layout import get_layout
 
-async def menu(db,include_custom_emoji=True):
+async def menu(db,include_custom_emoji=True,kyc_level=2):
     rows=[]
     for group in await get_layout(db):
         row=[]
         for key in group:
+            if int(kyc_level or 0)<2 and key not in ('wallet',): continue
             visible=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_visible',))
             if visible and visible['value']=='0': continue
             item=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'menu_{key}_label',))
@@ -23,6 +24,6 @@ def premium(): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButto
 def wallet(kyc_level=0):
     rows=[[InlineKeyboardButton(text="➕ درخواست شارژ ریالی",callback_data="topup")]]
     if int(kyc_level or 0)>=2: rows.append([InlineKeyboardButton(text="🏦 درخواست برداشت دستی",callback_data="withdraw:start")])
-    rows.append([InlineKeyboardButton(text="📑 تاریخچه",callback_data="history")])
+    if int(kyc_level or 0)>=2: rows.append([InlineKeyboardButton(text="📑 تاریخچه",callback_data="history")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 def ticket(): return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="تیکت جدید",callback_data="ticket:new"),InlineKeyboardButton(text="تیکت‌های من",callback_data="ticket:list")]])

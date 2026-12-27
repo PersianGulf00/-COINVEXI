@@ -5,6 +5,7 @@ from aiogram.exceptions import TelegramBadRequest
 import logging
 from bot.keyboards.common import menu
 from bot.handlers.kyc import contact_keyboard
+from bot.filters.menu import DEFAULTS
 
 log=logging.getLogger(__name__)
 
@@ -37,6 +38,19 @@ class KycGateMiddleware(BaseMiddleware):
             if not row['phone']:
                 if event.contact: return await handler(event,data)
                 await event.answer('برای استفاده از خدمات، شماره تماس ایرانی خود را با دکمه‌ی اشتراک‌گذاری بفرستید.',reply_markup=contact_keyboard()); return None
+            user_level=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(user.id,))
+            if user_level and int(user_level['kyc_level'] or 0)<2:
+                state=data.get('state'); current=await state.get_state() if state else None
+                if current and any(part in current for part in ('topup','topup_receipt')):
+                    return await handler(event,data)
+                if event.text and event.text.startswith(('/rules','/help')):
+                    return await handler(event,data)
+                wallet_label=DEFAULTS['wallet']
+                saved=await db.fetchone("SELECT value FROM settings WHERE key='menu_wallet_label'")
+                if event.text==(saved['value'] if saved and saved['value'] else wallet_label):
+                    return await handler(event,data)
+                await event.answer('در سطح ۱ فقط درخواست شارژ ریالی فعال است. سایر خدمات پس از تأیید سطح ۲ فعال می‌شوند.')
+                return None
             return await handler(event,data)
         if isinstance(event,CallbackQuery):
             if event.data=='kyc:accept': return await handler(event,data)
@@ -44,6 +58,10 @@ class KycGateMiddleware(BaseMiddleware):
                 await event.answer('ابتدا قوانین را با /start بپذیرید.',show_alert=True); return None
             if not row['phone'] and event.data!='kyc:level2':
                 await event.answer('ابتدا شماره تماس ایرانی را تأیید کنید.',show_alert=True); return None
+            user_level=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(user.id,))
+            if user_level and int(user_level['kyc_level'] or 0)<2 and event.data not in ('topup','kyc:level2'):
+                await event.answer('در سطح ۱ فقط شارژ ریالی فعال است. سایر خدمات با تأیید سطح ۲ در دسترس می‌شوند.',show_alert=True)
+                return None
             return await handler(event,data)
         return await handler(event,data)
 

@@ -28,7 +28,7 @@ async def show_onboarding(message,db,user_id):
     if not row['phone']:
         await message.answer('برای ادامه، شماره تماس ایرانی خود را با دکمه‌ی زیر به‌صورت Contact تلگرام به اشتراک بگذارید. شماره‌های غیرایرانی پذیرفته نمی‌شوند.',reply_markup=contact_keyboard())
         return
-    await message.answer('✅ احراز هویت سطح ۱ فعال است. امکان ثبت درخواست شارژ ریالی دارید؛ برداشت برای سطح ۱ غیرفعال است. برای درخواست سطح ۲ از دکمه استفاده کنید.',reply_markup=await menu(db))
+    await message.answer('✅ احراز هویت سطح ۱ فعال است. امکان ثبت درخواست شارژ ریالی دارید؛ برداشت برای سطح ۱ غیرفعال است. برای درخواست سطح ۲ از دکمه استفاده کنید.',reply_markup=await menu(db,kyc_level=1))
     await message.answer('سطح ۲ پس از ارسال مدرک پوشانده‌شده و تأیید دستی ادمین فعال می‌شود.',reply_markup=kyc2_button())
 
 @router.callback_query(F.data=='kyc:accept')
@@ -53,7 +53,7 @@ async def verify_contact(m,db):
     phone='+98'+digits
     await db.execute('UPDATE users SET phone=?,kyc_level=1 WHERE id=?',(phone,m.from_user.id))
     await m.answer('✅ شماره‌ی ایرانی تأیید شد؛ سطح ۱ فعال است. شارژ ریالی در دسترس است و برداشت تا تأیید سطح ۲ بسته می‌ماند.',reply_markup=ReplyKeyboardRemove())
-    await m.answer('منوی خدمات شما:',reply_markup=await menu(db))
+    await m.answer('منوی خدمات شما:',reply_markup=await menu(db,kyc_level=1))
     await m.answer('برای درخواست سطح ۲، مدرک بانکی پوشانده‌شده بفرستید.',reply_markup=kyc2_button())
 
 @router.callback_query(F.data=='kyc:level2')
@@ -81,7 +81,7 @@ async def receive_level2_photo(m,state,db,config):
     if not request_id:
         await state.clear(); return await m.answer('یک درخواست سطح ۲ شما از قبل در انتظار بررسی است.')
     await state.clear()
-    await m.answer(f'درخواست سطح ۲ با شماره‌ی #{request_id} برای بررسی دستی ارسال شد. تا زمان تأیید، برداشت فعال نمی‌شود.',reply_markup=await menu(db))
+    await m.answer(f'درخواست سطح ۲ با شماره‌ی #{request_id} برای بررسی دستی ارسال شد. تا زمان تأیید، برداشت فعال نمی‌شود.',reply_markup=await menu(db,kyc_level=1))
     for admin_id in config.admin_ids:
         try:
             await m.bot.send_photo(admin_id,m.photo[-1].file_id,caption=f'درخواست احراز سطح ۲ #{request_id}\nکاربر: {m.from_user.id}\nشماره تأییدشده: {u["phone"]}\nمدرک باید فقط نام و ۴ رقم آخر را نشان دهد.',reply_markup=review_buttons(request_id))

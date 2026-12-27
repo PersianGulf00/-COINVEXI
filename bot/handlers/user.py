@@ -6,7 +6,7 @@ import logging
 from bot.keyboards.common import menu,products,premium as premium_keyboard,wallet as wallet_keyboard,ticket
 from bot.filters.menu import MenuButton
 from bot.states import Flow
-from bot.handlers.kyc import show_onboarding,kyc2_button
+from bot.handlers.kyc import show_onboarding
 from bot.services.product_catalog import product_details,send_product_text
 from bot.services.pricing import round_to_thousand
 from bot.services.emoji import send_text
@@ -15,13 +15,13 @@ router=Router()
 @router.message(CommandStart())
 async def start(m,db,state):
     await state.clear(); await db.register_user(m.from_user)
-    user=await db.fetchone('SELECT rules_accepted,phone FROM users WHERE id=?',(m.from_user.id,))
+    user=await db.fetchone('SELECT rules_accepted,phone,kyc_level FROM users WHERE id=?',(m.from_user.id,))
     if not user or not user['rules_accepted'] or not user['phone']:
         return await show_onboarding(m,db,m.from_user.id)
     setting=await db.fetchone("SELECT value FROM settings WHERE key='welcome'")
     welcome=(setting['value'].strip() if setting and setting['value'] and setting['value'].strip() else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است.")
     try:
-        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db))
+        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,kyc_level=user['kyc_level']))
         # Existing users already accepted onboarding, so show the latest editable rules on /start too.
         current_rules=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
         if current_rules and current_rules['value'].strip():
@@ -29,20 +29,17 @@ async def start(m,db,state):
             await send_text(m,'📜 قوانین و شرایط فعلی\n\n'+terms,db,'rules',entity_text=terms,prefix='📜 قوانین و شرایط فعلی\n\n')
     except TelegramBadRequest:
         logging.getLogger(__name__).exception('Premium emoji rejected by Telegram; retrying with plain keyboard/text')
-        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,include_custom_emoji=False))
+        await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,include_custom_emoji=False,kyc_level=user['kyc_level']))
         await m.answer('ایموجی سفارشی در این ربات مجوز استفاده ندارد؛ عنوان و رنگ دکمه‌ها اعمال شد، اما آیکن متحرک را مالک Premium ربات باید فعال کند.')
-    user=await db.fetchone('SELECT kyc_level FROM users WHERE id=?',(m.from_user.id,))
-    if user and user['kyc_level']<2:
-        await m.answer('وضعیت شما: احراز سطح ۱؛ شارژ ریالی مجاز و برداشت غیرفعال است.',reply_markup=kyc2_button())
 
 @router.message(Command('cancel'))
 async def cancel_flow(m,state,db):
     await state.clear()
-    user=await db.fetchone('SELECT rules_accepted,phone FROM users WHERE id=?',(m.from_user.id,))
+    user=await db.fetchone('SELECT rules_accepted,phone,kyc_level FROM users WHERE id=?',(m.from_user.id,))
     if not user or not user['rules_accepted'] or not user['phone']:
         await m.answer('فرآیند لغو شد.')
         return await show_onboarding(m,db,m.from_user.id)
-    await m.answer('فرآیند لغو شد.',reply_markup=await menu(db))
+    await m.answer('فرآیند لغو شد.',reply_markup=await menu(db,kyc_level=user['kyc_level']))
 
 @router.message(MenuButton('services'))
 async def services(m): await m.answer('خدمات مجازی؛ نوع سفارش را انتخاب کنید:',reply_markup=products())
