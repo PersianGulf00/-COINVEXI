@@ -101,9 +101,15 @@ async def quantity(m,state,db):
         await send_prompt(m,db,'order_checkout',values,reply_markup=payment_keyboard(wallet_label,manual_label))
 
 async def submit_order(message,user_id,state,db,config,data,method,details,receipt=None):
-    user=await db.fetchone('SELECT full_name,username,phone,kyc_level,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
+    user=await db.fetchone('SELECT full_name,username,phone,kyc_level,balance,bank_cardholder_name,bank_card_last4 FROM users WHERE id=?',(user_id,))
+    if method=='wallet' and (not user or int(user['kyc_level'] or 0)<2):
+        await message.answer('پرداخت با کیف پول فقط برای حساب‌های احرازشده سطح ۲ فعال است.')
+        return
+    if method=='wallet' and float(user['balance'] or 0)<float(data['total']):
+        await message.answer(f"موجودی کیف پول کافی نیست. موجودی شما {float(user['balance'] or 0):,.0f} ریال است و مبلغ سفارش {float(data['total']):,.0f} ریال.")
+        return
     oid=await db.create_order(user_id,'purchase',data['item'],data['quantity'],data['unit'],data['total'],method,details)
-    await message.answer(f'✅ سفارش #{oid} ثبت شد و برای بررسی به مدیریت ارسال شد. نتیجه پس از بررسی اعلام می‌شود.')
+    await message.answer(f'✅ سفارش #{oid} ثبت شد و در صف بررسی و آماده‌سازی قرار گرفت. پس از شروع رسیدگی، نتیجه به شما اطلاع داده می‌شود.')
     await state.clear()
     names={'STARS':'تلگرام استارز','PREMIUM_3M':'تلگرام پرمیوم ۳ماهه','PREMIUM_6M':'تلگرام پرمیوم ۶ماهه','PREMIUM_12M':'تلگرام پرمیوم ۱۲ماهه','TON':'TON','TRX':'TRX'}
     buyer=user['full_name'] if user else str(user_id)
@@ -116,10 +122,16 @@ async def submit_order(message,user_id,state,db,config,data,method,details,recei
              f'💳 دارنده کارت احراز: {user["bank_cardholder_name"] if user and user["bank_cardholder_name"] else "ثبت نشده"} | ۴ رقم آخر: {user["bank_card_last4"] if user and user["bank_card_last4"] else "ندارد"}\n'
              f'📝 توضیح: {details or "—"}\n🕓 زمان ثبت: {now()}')
     for admin_id in await recipients(db,config,'orders'):
-        await message.bot.send_message(admin_id,caption,reply_markup=admin_order(oid))
-        if receipt:
-            try: await receipt.copy_to(admin_id,caption=f'📎 رسید سفارش #{oid} | کاربر {user_id}')
-            except Exception: pass
+        try:
+            if receipt and receipt.photo:
+                await message.bot.send_photo(admin_id,receipt.photo[-1].file_id,caption=caption[:1020],reply_markup=admin_order(oid))
+            elif receipt and receipt.document:
+                await message.bot.send_document(admin_id,receipt.document.file_id,caption=caption[:1020],reply_markup=admin_order(oid))
+            else:
+                await message.bot.send_message(admin_id,caption,reply_markup=admin_order(oid))
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('ارسال اعلان سفارش/رسید یکپارچه به ادمین ناموفق بود')
 
 @router.callback_query(F.data.in_({'orderpay:wallet','orderpay:manual'}))
 async def choose_payment(c,state,db,config):
