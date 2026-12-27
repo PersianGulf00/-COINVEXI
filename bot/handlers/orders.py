@@ -4,6 +4,8 @@ from aiogram.types import CallbackQuery,InlineKeyboardMarkup,InlineKeyboardButto
 from bot.keyboards.common import premium,admin_order
 from bot.states import Flow
 from bot.database.db import now
+from bot.services.pricing import round_to_ten
+from bot.services.product_catalog import product_details
 
 router=Router()
 
@@ -24,27 +26,28 @@ async def choose(c,state,db):
     item=c.data.split(':',1)[1]; p=await db.price(item)
     if not p or not p['buy_enabled']: return await c.answer('فروش این محصول فعلاً غیرفعال است',show_alert=True)
     profile=c.from_user.username
-    unit=float(p['override'] if p['override'] is not None else p['price'])*(1+float(p['markup'])/100)
+    unit=round_to_ten(float(p['override'] if p['override'] is not None else p['price'])*(1+float(p['markup'])/100))
+    info=await product_details(db,item)
     await state.update_data(item=item,unit=unit,profile_username=profile)
     if is_premium_item(item):
         await state.set_state(Flow.premium_recipient)
-        await c.message.answer('اشتراک برای چه کسی است؟ «برای خودم» شناسه عددی همین حساب را خودکار ثبت می‌کند؛ برای شخص دیگر، گزینه‌ی واردکردن آیدی را بزن.',reply_markup=recipient_keyboard())
+        text=(f"{info['text']}\n\nاشتراک برای چه کسی است؟ «برای خودم» آیدی عددی همین حساب را خودکار ثبت می‌کند؛ برای شخص دیگر، گزینه‌ی واردکردن آیدی را بزن.")
+        await c.message.answer(text,entities=info['entities'],reply_markup=recipient_keyboard())
         await c.answer(); return
     if is_username_item(item):
         if not profile: return await c.answer('برای سفارش استارز ابتدا در تنظیمات تلگرام Username انتخاب کن.',show_alert=True)
         await state.set_state(Flow.order_username)
-        await c.message.answer(f'برای ادامه یوزرنیم خودت را با @ بفرست؛ باید با یوزرنیم پروفایل تلگرامت (@{profile}) یکسان باشد.')
+        await c.message.answer(info['text']+f'\n\nیوزرنیم خودت را بفرست: @{profile}. باید با پروفایل تلگرامت مطابقت داشته باشد.',entities=info['entities'])
     else:
         await state.set_state(Flow.quantity)
-        base=float(p['override'] if p['override'] is not None else p['price'])
-        await c.message.answer(f'قیمت هر واحد {item}: {base*(1+float(p["markup"])/100):,.0f} ریال. مقدار را بفرستید.')
+        await c.message.answer(info['text']+'\n\nمقدار موردنظر را به‌صورت عددی بفرست.',entities=info['entities'])
     await c.answer()
 
 async def premium_payment_prompt(message,user_id,state,db,target_id):
     data=await state.get_data(); card=await db.fetchone('SELECT card_number,holder_name FROM payment_cards WHERE active=1 ORDER BY id DESC LIMIT 1')
     if not card:
         await state.clear(); return await message.answer('کارت پرداخت هنوز توسط مدیریت ثبت نشده است. بعداً دوباره تلاش کن یا با پشتیبانی تماس بگیر.',reply_markup=ReplyKeyboardRemove())
-    total=round(float(data['unit'])); data.update(target_user_id=int(target_id),quantity=1,total=total,premium_order=True)
+    total=round_to_ten(float(data['unit'])); data.update(target_user_id=int(target_id),quantity=1,total=total,premium_order=True)
     await state.update_data(**data); await state.set_state(Flow.order_receipt)
     item_name={'PREMIUM_3M':'۳ ماهه','PREMIUM_6M':'۶ ماهه','PREMIUM_12M':'۱۲ ماهه'}.get(data['item'],data['item'])
     text=(f'🛒 سفارش تلگرام پرمیوم {item_name}\nشناسه مقصد: {target_id}\n\nمبلغ قابل پرداخت: {total:,.0f} ریال\n'
@@ -79,7 +82,7 @@ async def quantity(m,state):
     try: q=float((m.text or '').replace(',',''))
     except (ValueError,TypeError): return await m.answer('مقدار عددی ارسال کنید.')
     if not 0<q<=1000000: return await m.answer('مقدار باید بزرگ‌تر از صفر و حداکثر 1,000,000 باشد.')
-    data=await state.get_data(); total=round(q*data['unit'])
+    data=await state.get_data(); total=round_to_ten(q*data['unit'])
     await state.update_data(quantity=q,total=total); await state.set_state(Flow.details)
     target=f"\nیوزرنیم سفارش: {data['target_username']}" if data.get('target_username') else ''
     await m.answer(f'محصول: {data["item"]}{target}\nمبلغ نهایی: {total:,.0f} ریال\nروش پرداخت را انتخاب کن:',reply_markup=payment_keyboard())

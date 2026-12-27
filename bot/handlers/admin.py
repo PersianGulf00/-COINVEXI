@@ -77,6 +77,16 @@ async def toggle(m,db,config):
     col='buy_enabled' if side=='buy' else 'sell_enabled'
     await db.execute(f"UPDATE prices SET {col}=? WHERE symbol=?",(value,symbol)); await m.answer("تنظیم شد.")
 
+@router.message(Command('setdesc'))
+async def set_product_description(m,state,config):
+    if not allowed(m.from_user.id,config): return
+    try: symbol=m.text.split(maxsplit=1)[1].strip().upper()
+    except IndexError: return await m.answer('فرمت: /setdesc TON | TRX | STARS | PREMIUM_3M | PREMIUM_6M | PREMIUM_12M')
+    valid={'TON','TRX','STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M'}
+    if symbol not in valid: return await m.answer('کد محصول نامعتبر است.')
+    await state.set_state(Flow.admin_product_description); await state.update_data(description_symbol=symbol)
+    await m.answer(f'توضیحات جدید {symbol} را در یک پیام بفرست. Custom Emoji متحرک همان پیام خودکار ذخیره می‌شود؛ حداکثر ۱۵۰۰ نویسه. /cancel لغو می‌کند.')
+
 @router.message(Command('buttonemoji'))
 async def set_global_inline_emoji(m,state,db,config):
     if not allowed(m.from_user.id,config): return

@@ -1,4 +1,4 @@
-import logging
+import logging,json
 from aiogram import Router,F
 from bot.database.db import now
 from bot.keyboards.admin import admin_home,back,settings,product_list,product_actions,input_cancel,menu_editor,menu_button_actions,menu_colors
@@ -155,6 +155,23 @@ async def panel_actions(c,db,config,state):
     elif action=='cancel':
         await state.clear(); await c.message.answer('لغو شد.',reply_markup=admin_home())
     await c.answer()
+
+@router.message(Flow.admin_product_description,lambda m:not (m.text or '').startswith('/'))
+async def save_product_description(m,state,db,config):
+    if not is_admin(m.from_user.id,config): return
+    text=m.text or ''
+    if not text.strip(): return await m.answer('توضیحات را به‌صورت متن بفرست.')
+    if len(text)>1500: return await m.answer('توضیحات حداکثر ۱۵۰۰ نویسه باشد.')
+    data=await state.get_data(); symbol=data.get('description_symbol')
+    if symbol not in ('TON','TRX','STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M'): await state.clear(); return await m.answer('محصول نامعتبر است؛ دوباره /setdesc را بزن.')
+    entities=[]
+    for e in (m.entities or []):
+        kind=getattr(e.type,'value',str(e.type))
+        if kind=='custom_emoji' and getattr(e,'custom_emoji_id',None): entities.append({'offset':int(e.offset),'length':int(e.length),'custom_emoji_id':str(e.custom_emoji_id)})
+    await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'product_{symbol}_description',text))
+    if entities: await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'product_{symbol}_entities',json.dumps(entities,ensure_ascii=False)))
+    else: await db.execute('DELETE FROM settings WHERE key=?',(f'product_{symbol}_entities',))
+    await state.clear(); await m.answer(f'توضیحات {symbol} ذخیره شد. Custom Emoji: {"ثبت شد" if entities else "در این متن نبود"}.')
 
 @router.message(Flow.admin_input, lambda m: not (m.text or "").startswith("/"))
 async def admin_input(m,state,db,config):

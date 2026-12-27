@@ -5,6 +5,7 @@ from bot.database import Database
 from bot.database.db import now
 from bot.filters.menu import DEFAULTS, DEFAULT_COLORS
 from bot.services.menu_layout import get_layout, save_layout
+from bot.services.product_catalog import DEFAULT_DESCRIPTIONS
 
 ROOT=os.path.join(os.path.dirname(__file__),'web')
 COOKIE='coinvexi_owner'
@@ -45,7 +46,11 @@ def create_app(db, cfg):
         r=web.json_response({'ok':True}); r.del_cookie(COOKIE,path='/'); return r
     async def overview(req):
         s=await db.fetchone("SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM orders WHERE status='pending') pending,(SELECT COUNT(*) FROM tickets WHERE status IN ('open','answered')) tickets,(SELECT COALESCE(SUM(balance),0) FROM users) balances")
-        return web.json_response({'stats':s,'products':await db.fetchall('SELECT * FROM prices ORDER BY symbol'),'orders':await db.fetchall('SELECT id,user_id,kind,item,total,status,created_at FROM orders ORDER BY id DESC LIMIT 20'),'layout':await get_layout(db),'buttons':await button_data(db)})
+        products=await db.fetchall('SELECT * FROM prices ORDER BY symbol')
+        for product in products:
+            desc=await db.fetchone('SELECT value FROM settings WHERE key=?',(f"product_{product['symbol']}_description",))
+            product['description']=desc['value'] if desc else DEFAULT_DESCRIPTIONS.get(product['symbol'],'')
+        return web.json_response({'stats':s,'products':products,'orders':await db.fetchall('SELECT id,user_id,kind,item,total,status,created_at FROM orders ORDER BY id DESC LIMIT 20'),'layout':await get_layout(db),'buttons':await button_data(db)})
     async def button_data(db):
         result=[]
         for key,default in DEFAULTS.items():
@@ -80,9 +85,16 @@ def create_app(db, cfg):
             markup=float(data['markup']); fee=float(data['fee']); override=data.get('override')
             override=None if override in ('',None) else float(override)
             buy=bool(data['buy_enabled']); sell=bool(data['sell_enabled'])
+            description=data.get('description')
+            if description is not None and (not isinstance(description,str) or len(description)>1500): raise ValueError
             if not (0<=markup<=500 and 0<=fee<=500 and (override is None or override>0)): raise ValueError
-        except (ValueError,TypeError,KeyError): return web.json_response({'error':'قیمت یا درصد نامعتبر است'},status=400)
+        except (ValueError,TypeError,KeyError): return web.json_response({'error':'قیمت، درصد یا توضیحات نامعتبر است'},status=400)
         await db.execute('UPDATE prices SET markup=?,fee=?,override=?,buy_enabled=?,sell_enabled=? WHERE symbol=?',(markup,fee,override,int(buy),int(sell),symbol))
+        if description is not None:
+            old=await db.fetchone('SELECT value FROM settings WHERE key=?',(f'product_{symbol}_description',))
+            if not old or old['value']!=description:
+                await db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(f'product_{symbol}_description',description))
+                await db.execute('DELETE FROM settings WHERE key=?',(f'product_{symbol}_entities',))
         return web.json_response({'ok':True})
     async def list_cards(req):
         return web.json_response(await db.fetchall('SELECT id,card_number,holder_name,active,created_at FROM payment_cards ORDER BY active DESC,id DESC'))
