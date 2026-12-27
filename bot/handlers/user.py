@@ -7,8 +7,8 @@ from bot.keyboards.common import menu,products,premium as premium_keyboard,walle
 from bot.filters.menu import MenuButton
 from bot.states import Flow
 from bot.handlers.kyc import show_onboarding,kyc2_button
-from bot.services.product_catalog import product_details
-from bot.services.pricing import round_to_ten
+from bot.services.product_catalog import product_details,send_product_text
+from bot.services.pricing import round_to_thousand
 router=Router()
 
 @router.message(CommandStart())
@@ -45,7 +45,7 @@ async def services(m): await m.answer('خدمات مجازی؛ نوع سفارش
 async def ton_gram(m,db):
     info=await product_details(db,'TON')
     if not info: return await m.answer('قیمت تون فعلاً در دسترس نیست.')
-    await m.answer(info['text'],entities=info['entities'],reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='خرید TON',callback_data='buy:TON')],[InlineKeyboardButton(text='قیمت‌های همه خدمات',callback_data='prices')]]))
+    await send_product_text(m,info['text'],info['entities'],reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='خرید TON',callback_data='buy:TON')],[InlineKeyboardButton(text='قیمت‌های همه خدمات',callback_data='prices')]]))
 
 @router.message(MenuButton('premium'))
 async def premium(m): await m.answer('مدت اشتراک پرمیوم را انتخاب کنید:',reply_markup=premium_keyboard())
@@ -54,7 +54,7 @@ async def premium(m): await m.answer('مدت اشتراک پرمیوم را ان
 async def stars(m,db):
     info=await product_details(db,'STARS')
     if not info: return await m.answer('اطلاعات استارز فعلاً در دسترس نیست.')
-    await m.answer(info['text'],entities=info['entities'],reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='ثبت سفارش استارز',callback_data='buy:STARS')]]))
+    await send_product_text(m,info['text'],info['entities'],reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='ثبت سفارش استارز',callback_data='buy:STARS')]]))
 
 @router.message(MenuButton('account'))
 async def account(m,db):
@@ -85,8 +85,8 @@ async def live_prices(m,db):
     names={"TON":"TON / GRAM","TRX":"TRX","STARS":"استارز / عدد","PREMIUM_3M":"پرمیوم ۳ ماهه","PREMIUM_6M":"پرمیوم ۶ ماهه","PREMIUM_12M":"پرمیوم ۱۲ ماهه"}
     lines=["📈 قیمت‌های فعلی (ریال):"]
     for p in rows:
-        base=float(p['override'] if p['override'] is not None else p['price']); sell=round_to_ten(base*(1+float(p['markup'])/100))
-        lines.append(f"{names.get(p['symbol'],p['symbol'])}: {sell:,.0f} ریال"+(" | فروش ارز به ما پس از کارمزد: "+f"{round_to_ten(base*(1-float(p['fee'])/100)):,.0f} ریال" if p['symbol'] in ('TON','TRX') else ''))
+        base=float(p['override'] if p['override'] is not None else p['price']); sell=round_to_thousand(base*(1+float(p['markup'])/100))
+        lines.append(f"{names.get(p['symbol'],p['symbol'])}: {sell:,.0f} ریال"+(" | فروش ارز به ما پس از کارمزد: "+f"{round_to_thousand(base*(1-float(p['fee'])/100)):,.0f} ریال" if p['symbol'] in ('TON','TRX') else ''))
     fx=await db.price('USD_IRR'); source=await db.fetchone("SELECT value FROM settings WHERE key='live_price_source'")
     last=max((p['updated_at'] for p in rows),default='—')
     lines.extend([f"نرخ بازار USDT/IRR: {((fx or {}).get('override') if fx and fx.get('override') is not None else (fx or {}).get('price') or 0):,.0f} ریال",f"منبع: {(source or {}).get('value','آخرین نرخ ذخیره‌شده')} + قیمت TON از Fragment",f"بروزرسانی: {last}"])
@@ -103,8 +103,8 @@ async def product_command(m,db,symbol):
     info=await product_details(db,symbol)
     if not info: return await m.answer('محصول یا قیمت فعلاً در دسترس نیست.')
     if not info['product']['buy_enabled']:
-        return await m.answer(info['text']+'\n\nثبت سفارش این محصول موقتاً غیرفعال است.',entities=info['entities'])
-    await m.answer(info['text'],entities=info['entities'],reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='ادامه سفارش',callback_data=f'buy:{symbol}')]]))
+        return await send_product_text(m,info['text']+'\n\nثبت سفارش این محصول موقتاً غیرفعال است.',info['entities'])
+    await send_product_text(m,info['text'],info['entities'],reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='ادامه سفارش',callback_data=f'buy:{symbol}')]]))
 
 def product_command_handler(symbol):
     async def handler(m,db): await product_command(m,db,symbol)

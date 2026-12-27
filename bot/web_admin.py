@@ -5,7 +5,7 @@ from bot.database import Database
 from bot.database.db import now
 from bot.filters.menu import DEFAULTS, DEFAULT_COLORS
 from bot.services.menu_layout import get_layout, save_layout
-from bot.services.product_catalog import DEFAULT_DESCRIPTIONS
+from bot.services.product_catalog import DEFAULT_DESCRIPTIONS,COMMANDS
 
 ROOT=os.path.join(os.path.dirname(__file__),'web')
 COOKIE='coinvexi_owner'
@@ -50,6 +50,7 @@ def create_app(db, cfg):
         for product in products:
             desc=await db.fetchone('SELECT value FROM settings WHERE key=?',(f"product_{product['symbol']}_description",))
             product['description']=desc['value'] if desc else DEFAULT_DESCRIPTIONS.get(product['symbol'],'')
+            product['command']=COMMANDS.get(product['symbol'],'')
         return web.json_response({'stats':s,'products':products,'orders':await db.fetchall('SELECT id,user_id,kind,item,total,status,created_at FROM orders ORDER BY id DESC LIMIT 20'),'layout':await get_layout(db),'buttons':await button_data(db)})
     async def button_data(db):
         result=[]

@@ -85,7 +85,7 @@ async def set_product_description(m,state,config):
     valid={'TON','TRX','STARS','PREMIUM_3M','PREMIUM_6M','PREMIUM_12M'}
     if symbol not in valid: return await m.answer('کد محصول نامعتبر است.')
     await state.set_state(Flow.admin_product_description); await state.update_data(description_symbol=symbol)
-    await m.answer(f'توضیحات جدید {symbol} را در یک پیام بفرست. Custom Emoji متحرک همان پیام خودکار ذخیره می‌شود؛ حداکثر ۱۵۰۰ نویسه. /cancel لغو می‌کند.')
+    await m.answer(f'توضیحات جدید {symbol} را در یک پیام بفرست. هرجا می‌خواهی قیمت زنده قرار بگیرد، عیناً {{{{price}}}} بنویس. Custom Emoji متحرک همان پیام خودکار ذخیره می‌شود؛ حداکثر ۱۵۰۰ نویسه. /cancel لغو می‌کند.')
 
 @router.message(Command('buttonemoji'))
 async def set_global_inline_emoji(m,state,db,config):
