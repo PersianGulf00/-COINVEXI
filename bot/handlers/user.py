@@ -22,6 +22,11 @@ async def start(m,db,state):
     welcome=(setting['value'].strip() if setting and setting['value'] and setting['value'].strip() else f"سلام {m.from_user.full_name}، به COINVEXISHOP خوش آمدید.\nثبت و انجام سفارش‌ها به‌صورت دستی و پس از بررسی ادمین است.")
     try:
         await send_text(m,welcome,db,'welcome',reply_markup=await menu(db))
+        # Existing users already accepted onboarding, so show the latest editable rules on /start too.
+        current_rules=await db.fetchone("SELECT value FROM settings WHERE key='rules'")
+        if current_rules and current_rules['value'].strip():
+            terms=current_rules['value']
+            await send_text(m,'📜 قوانین و شرایط فعلی\n\n'+terms,db,'rules',entity_text=terms,prefix='📜 قوانین و شرایط فعلی\n\n')
     except TelegramBadRequest:
         logging.getLogger(__name__).exception('Premium emoji rejected by Telegram; retrying with plain keyboard/text')
         await send_text(m,welcome,db,'welcome',reply_markup=await menu(db,include_custom_emoji=False))
