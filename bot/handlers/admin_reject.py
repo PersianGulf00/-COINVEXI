@@ -43,6 +43,7 @@ async def reject_reason(m,state,db,config):
     reason=(m.text or m.caption or '').strip()
     if not reason: return await m.answer('لطفاً دلیل را به‌صورت متن ارسال کنید.')
     data=await state.get_data(); oid=int(data['order_id'])
+    admin_message_id=data.get('admin_message_id'); admin_chat_id=data.get('admin_chat_id')
     row=await db.fetchone('SELECT * FROM orders WHERE id=? AND status=\'pending\'',(oid,))
     if not row:
         await state.clear(); return await m.answer('سفارش دیگر در انتظار بررسی نیست.')
@@ -65,4 +66,10 @@ async def reject_reason(m,state,db,config):
     refund=(' مبلغ رزروشده به کیف پولت برگشت.' if row['kind']=='withdrawal' else (' مقدار TON رزروشده به موجودی برگشت.' if row['kind']=='crypto_withdrawal' else (' مبلغ کسرشده از کیف پول به موجودی‌ات برگشت.' if row['kind']=='purchase' and row['payment_method']=='wallet' and row.get('wallet_reserved') else '')))
     try: await m.bot.send_message(row['user_id'],f'درخواست #{oid} رد شد.{refund} دلیل: {reason}')
     except Exception: log.exception('ارسال اعلان رد سفارش ناموفق بود')
-    await m.answer(f'سفارش #{oid} با دلیل ثبت‌شده رد شد.')
+    if admin_message_id and admin_chat_id:
+        try: await m.bot.delete_message(admin_chat_id,admin_message_id)
+        except Exception:
+            log.exception('حذف پیام سفارش ردشده ناموفق بود')
+            try: await m.bot.edit_message_reply_markup(admin_chat_id,admin_message_id,reply_markup=None)
+            except Exception: pass
+    await m.answer(f'سفارش #{oid} با دلیل ثبت‌شده رد شد؛ پیام سفارش از چت ادمین حذف شد.')

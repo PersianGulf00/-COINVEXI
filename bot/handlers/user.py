@@ -76,7 +76,29 @@ async def account(m,db):
           f"💵 موجودی ریالی: <b>{user['balance']:,.0f} ریال</b>\n"
           f"💎 موجودی TON: <b>{user['ton_balance']:,.6f} TON</b>\n"
           f"📌 وضعیت حساب: <b>{'مسدود' if user['blocked'] else 'فعال'}</b>")
-    await m.answer(text,parse_mode='HTML',reply_markup=kyc2_button() if level<2 else None)
+    keyboard_rows=[[InlineKeyboardButton(text='📦 پیگیری سفارش‌های من',callback_data='account:orders')]]
+    if level<2: keyboard_rows.append(kyc2_button().inline_keyboard[0])
+    await m.answer(text,parse_mode='HTML',reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows))
+
+@router.callback_query(F.data=='account:orders')
+async def account_orders(c,db):
+    rows=await db.fetchall('SELECT id,kind,item,quantity,total,status,created_at,reject_reason,details FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 10',(c.from_user.id,))
+    if not rows:
+        await c.message.answer('هنوز سفارشی برای حسابت ثبت نشده است.')
+        return await c.answer()
+    status_names={'pending':'⏳ در انتظار بررسی','approved':'✅ تایید شده / در صف انجام','rejected':'❌ رد شده','completed':'🎉 تحویل شده'}
+    kind_names={'purchase':'خرید','sell':'فروش','withdrawal':'برداشت','topup':'شارژ','crypto_deposit':'واریز رمزارز','crypto_withdrawal':'برداشت رمزارز'}
+    blocks=[]
+    for r in rows:
+        block=(f"#{r['id']} · {kind_names.get(r['kind'],r['kind'])}\n"
+               f"محصول: {r['item']} · تعداد: {r['quantity']:g}\n"
+               f"مبلغ: {r['total']:,.0f} ریال\nوضعیت: {status_names.get(r['status'],r['status'])}\n"
+               f"تاریخ: {r['created_at']}")
+        if r['status']=='rejected' and r['reject_reason']: block+=f"\nدلیل رد: {r['reject_reason']}"
+        if r['item'].startswith('STAR_GIFT_') and r['details']: block+=f"\nجزئیات گیفت: {r['details'][:350]}"
+        blocks.append(block)
+    await c.message.answer('📦 آخرین سفارش‌های شما (حداکثر ۱۰ مورد):\n\n'+'\n\n'.join(blocks))
+    await c.answer()
 
 @router.message(MenuButton('mediator'))
 async def mediator(m):

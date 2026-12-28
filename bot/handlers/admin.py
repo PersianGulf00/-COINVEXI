@@ -149,7 +149,7 @@ async def decide(c,db,config,state):
     permission='wallet' if row['kind'] in ('topup','withdrawal','crypto_deposit','crypto_withdrawal') else 'orders'
     if not await allowed(c.from_user.id,config,db,permission): return await c.answer("دسترسی ندارید",show_alert=True)
     if action == 'no':
-        await state.set_state(Flow.admin_reject); await state.update_data(order_id=oid)
+        await state.set_state(Flow.admin_reject); await state.update_data(order_id=oid,admin_message_id=c.message.message_id,admin_chat_id=c.message.chat.id)
         await c.message.answer(f"دلیل رد سفارش #{oid} را در یک پیام بفرستید؛ برای لغو /cancel را بزنید.")
         return await c.answer()
     approved=action=='yes'
@@ -175,4 +175,9 @@ async def decide(c,db,config,state):
     note='؛ پرداخت کارت فقط پس از انتقال دستی ادمین انجام می‌شود.' if approved and row['kind']=='withdrawal' else ('؛ TON پس از تأیید به موجودی اضافه شد.' if approved and row['kind']=='crypto_deposit' else ('؛ برداشت فقط پس از انتقال دستی TON توسط ادمین تأیید شود.' if approved and row['kind']=='crypto_withdrawal' else ("؛ معادل سفارش به کیف پول افزوده شد." if approved and row['kind']=='sell' and row['payment_method']=='wallet' else "")))
     try: await c.bot.send_message(row['user_id'],f"درخواست #{oid} {status}{note}")
     except Exception: log.exception("اعلان وضعیت سفارش ناموفق بود")
-    await c.message.edit_reply_markup(reply_markup=None); await c.answer(status)
+    try: await c.message.delete()
+    except Exception:
+        log.exception('حذف پیام سفارش بررسی‌شده ناموفق بود')
+        try: await c.message.edit_reply_markup(reply_markup=None)
+        except Exception: pass
+    await c.answer(status)
